@@ -4,7 +4,8 @@ import collections
 COUNTERS = ('precriticalHeldEvaluations', 'planningChangedEvaluations', 'groupPlanEvaluations',
             'groupPlanReturns', 'groupPlanCompletions', 'criticalLargeEvaluations', 'criticalLargeChangedEvaluations',
             'stalledQualifiedOccurrences', 'stalledEligibleOccurrences', 'smallDeficitPlanningEvaluations',
-            'recoveryLargeEvaluations', 'recoveryLargeChangedEvaluations', 'lowReturnRecentQualifiedOccurrences',
+            'recoveryLargeEvaluations', 'recoveryLargeChangedEvaluations',
+            'recoveryGroupFallbackEvaluations', 'recoveryGroupFallbackSelections', 'lowReturnRecentQualifiedOccurrences',
             'lowReturnLegacyProtectionBypassed', 'lowReturnMaterialUploadProtected')
 MAPS = ('precriticalHoldExits', 'groupPlanCancellations')
 
@@ -20,6 +21,7 @@ def aggregate_planning(logs):
             'groupCancellationExamples': [e for w in windows for e in w.get('groupCancellationExamples', [])][-20:],
             'latestCriticalLargeReclaim': latest.get('criticalLargeReclaim'),
             'latestRecoveryLargeReclaim': latest.get('recoveryLargeReclaim'),
+            'latestRecoveryGroupFallback': latest.get('recoveryGroupFallback'),
             'latestLowReturnEvidence': latest.get('lowReturnEvidence'),
             'latestStalledCleanup': latest.get('stalledCleanup'),
             'latestPlanning': latest.get('reclaimPlanning'), 'latestHold': latest.get('precriticalHold'),

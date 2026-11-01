@@ -43,6 +43,8 @@ jobs:
         npm i --legacy-peer-deps --save-dev
     - name: RSS and Client Regression Tests
       run: npm run test:rss && npm run test:client
+    - name: Buffer Policy Regression Tests (offline only)
+      run: node --test tools/buffer-policy/test-*.cjs
     - name: Independent RSS Telemetry Regression Tests
       run: |
         if ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s tools/vertex-telemetry -p 'test_*.py' > /tmp/telemetry-tests.log 2>&1; then

@@ -1,0 +1,2580 @@
+{
+  "description": "De-identified high-load qB counter samples. Timestamps use a shifted epoch.",
+  "expectedFirstCandidateAt": 1783072021.4355464,
+  "samples": [
+    {
+      "ts": 1783071451.4216104,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 48272402058,
+        "availability": 1.003999948501587,
+        "category": "FREE|sample",
+        "completed": 151650304,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 19700888,
+        "downloaded": 111938260,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 15,
+        "num_seeds": 1,
+        "progress": 0.003131714439475643,
+        "ratio": 0,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 7,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 0,
+        "upspeed": 0,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 103160766,
+        "up_info_speed": 16099725
+      }
+    },
+    {
+      "ts": 1783071461.3981245,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 47972384768,
+        "availability": 1.0099999904632568,
+        "category": "FREE|sample",
+        "completed": 451667594,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 29442815,
+        "downloaded": 437084974,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 15,
+        "num_seeds": 1,
+        "progress": 0.009327339864567777,
+        "ratio": 0.05020441173985542,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 16,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 21943594,
+        "upspeed": 2541344,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 47120282,
+        "up_info_speed": 63099171
+      }
+    },
+    {
+      "ts": 1783071471.40045,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 47523119104,
+        "availability": 1.0190000534057617,
+        "category": "FREE|sample",
+        "completed": 900933258,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 42954385,
+        "downloaded": 868607655,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 15,
+        "num_seeds": 1,
+        "progress": 0.01860507772594003,
+        "ratio": 0.14022738954562863,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 26,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 121802584,
+        "upspeed": 9932912,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 70855365,
+        "up_info_speed": 37019498
+      }
+    },
+    {
+      "ts": 1783071481.4487844,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 47097233408,
+        "availability": 1.027999997138977,
+        "category": "FREE|sample",
+        "completed": 1326818954,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 39497303,
+        "downloaded": 1307992087,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 17,
+        "num_seeds": 1,
+        "progress": 0.027399998333084572,
+        "ratio": 0.3207724153456595,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 37,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 419567781,
+        "upspeed": 29250794,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 102109795,
+        "up_info_speed": 35086398
+      }
+    },
+    {
+      "ts": 1783071491.3885462,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 46693826560,
+        "availability": 1.0360000133514404,
+        "category": "FREE|sample",
+        "completed": 1730225802,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 47437459,
+        "downloaded": 1748569241,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 17,
+        "num_seeds": 1,
+        "progress": 0.035730710620116686,
+        "ratio": 0.2980425280167673,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 46,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 521147997,
+        "upspeed": 13020911,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 94999200,
+        "up_info_speed": 50388090
+      }
+    },
+    {
+      "ts": 1783071501.4375825,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 46272364544,
+        "availability": 1.0449999570846558,
+        "category": "FREE|sample",
+        "completed": 2151687818,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 46477657,
+        "downloaded": 2180417578,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 17,
+        "num_seeds": 1,
+        "progress": 0.04443427827796797,
+        "ratio": 0.29028687687455434,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 56,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 632946609,
+        "upspeed": 11702952,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 83344032,
+        "up_info_speed": 54183453
+      }
+    },
+    {
+      "ts": 1783071511.4318156,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 45866516480,
+        "availability": 1.0540000200271606,
+        "category": "FREE|sample",
+        "completed": 2557535882,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 41465530,
+        "downloaded": 2603769963,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.0528154038592397,
+        "ratio": 0.3103154301192774,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 67,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 807989996,
+        "upspeed": 16490229,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 36456588,
+        "up_info_speed": 84002158
+      }
+    },
+    {
+      "ts": 1783071521.396377,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 45459652608,
+        "availability": 1.062000036239624,
+        "category": "FREE|sample",
+        "completed": 2964399754,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 43665254,
+        "downloaded": 2986109763,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.06121750678442321,
+        "ratio": 0.3356474371501527,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 76,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 1002280089,
+        "upspeed": 20604420,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 78111615,
+        "up_info_speed": 39139894
+      }
+    },
+    {
+      "ts": 1783071531.4240773,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 44971065344,
+        "availability": 1.0720000267028809,
+        "category": "FREE|sample",
+        "completed": 3452987018,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 49113555,
+        "downloaded": 3543961359,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.07130727086173556,
+        "ratio": 0.3424265047129144,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 86,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 1213546301,
+        "upspeed": 19583362,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 87653016,
+        "up_info_speed": 36727499
+      }
+    },
+    {
+      "ts": 1783071541.41084,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 44485492736,
+        "availability": 1.0829999446868896,
+        "category": "FREE|sample",
+        "completed": 3938559626,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 49142560,
+        "downloaded": 4027959443,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.08133477959582584,
+        "ratio": 0.3525320100895564,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 97,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 1419984639,
+        "upspeed": 19125601,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 73853020,
+        "up_info_speed": 23034514
+      }
+    },
+    {
+      "ts": 1783071551.4080665,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 44131647488,
+        "availability": 1.090000033378601,
+        "category": "FREE|sample",
+        "completed": 4292404874,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 41036870,
+        "downloaded": 4396943854,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.0886420005065168,
+        "ratio": 0.3794558776278611,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 106,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 1668446189,
+        "upspeed": 32356201,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 82203611,
+        "up_info_speed": 50127884
+      }
+    },
+    {
+      "ts": 1783071561.3909078,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 43692982272,
+        "availability": 1.0989999771118164,
+        "category": "FREE|sample",
+        "completed": 4731070090,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 41783291,
+        "downloaded": 4843003937,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.09770082963384187,
+        "ratio": 0.3959932884522865,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 116,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 1917797055,
+        "upspeed": 25625689,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 84706193,
+        "up_info_speed": 35229722
+      }
+    },
+    {
+      "ts": 1783071571.414822,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 43254382592,
+        "availability": 1.1080000400543213,
+        "category": "FREE|sample",
+        "completed": 5169669770,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 45661229,
+        "downloaded": 5329500813,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.10675830538414037,
+        "ratio": 0.42971799336509453,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 127,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 2290182395,
+        "upspeed": 28245871,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 65879108,
+        "up_info_speed": 117369570
+      }
+    },
+    {
+      "ts": 1783071581.3969097,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 42883776512,
+        "availability": 1.1159999370574951,
+        "category": "FREE|sample",
+        "completed": 5540275850,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 43136038,
+        "downloaded": 5658278046,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.11441165246937579,
+        "ratio": 0.4410189825797048,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 136,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 2495408027,
+        "upspeed": 26670016,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 83527891,
+        "up_info_speed": 117151501
+      }
+    },
+    {
+      "ts": 1783071591.409973,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 42480910336,
+        "availability": 1.1239999532699585,
+        "category": "FREE|sample",
+        "completed": 5943142026,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 41209462,
+        "downloaded": 6104040721,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.12273119939593874,
+        "ratio": 0.4545939089910603,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 146,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 2774859732,
+        "upspeed": 25226982,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 65307665,
+        "up_info_speed": 116122958
+      }
+    },
+    {
+      "ts": 1783071601.3952985,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 42131963904,
+        "availability": 1.1330000162124634,
+        "category": "FREE|sample",
+        "completed": 6292088458,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 31639815,
+        "downloaded": 6439296599,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.1299372553738938,
+        "ratio": 0.4768941117694274,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 157,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 3070862632,
+        "upspeed": 27969765,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 82513530,
+        "up_info_speed": 116478094
+      }
+    },
+    {
+      "ts": 1783071611.4295487,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 41766027264,
+        "availability": 1.1399999856948853,
+        "category": "FREE|sample",
+        "completed": 6658025098,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 41637249,
+        "downloaded": 6833279754,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.13749417434598635,
+        "ratio": 0.49899202941369875,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 166,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 3409752132,
+        "upspeed": 37416354,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 71469315,
+        "up_info_speed": 115458908
+      }
+    },
+    {
+      "ts": 1783071621.6994135,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 41440903168,
+        "availability": 1.1460000276565552,
+        "category": "FREE|sample",
+        "completed": 6983149194,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 26351519,
+        "downloaded": 7129562295,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.1442082777747844,
+        "ratio": 0.5272002287764568,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 176,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 3758706873,
+        "upspeed": 35898625,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 91327618,
+        "up_info_speed": 116498501
+      }
+    },
+    {
+      "ts": 1783071631.4325495,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 41099689984,
+        "availability": 1.1540000438690186,
+        "category": "FREE|sample",
+        "completed": 7324362378,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 29483434,
+        "downloaded": 7516547675,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.15125463526360458,
+        "ratio": 0.5375861488166507,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 187,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4040791917,
+        "upspeed": 20614759,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 111804225,
+        "up_info_speed": 40378764
+      }
+    },
+    {
+      "ts": 1783071643.4514506,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 40753020928,
+        "availability": 1.1640000343322754,
+        "category": "FREE|sample",
+        "completed": 7671031434,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 33901361,
+        "downloaded": 7851772318,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.15841366138988647,
+        "ratio": 0.5256198899882568,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 199,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4127047702,
+        "upspeed": 6365020,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 124426925,
+        "up_info_speed": 15651887
+      }
+    },
+    {
+      "ts": 1783071651.4166,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 40581431296,
+        "availability": 1.1699999570846558,
+        "category": "FREE|sample",
+        "completed": 7842621066,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 25950494,
+        "downloaded": 8027770216,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.16195714078969506,
+        "ratio": 0.5176970922407379,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 206,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4155953298,
+        "upspeed": 4729752,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 100956984,
+        "up_info_speed": 17103164
+      }
+    },
+    {
+      "ts": 1783071661.418809,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 40150745088,
+        "availability": 1.1770000457763672,
+        "category": "FREE|sample",
+        "completed": 8273307274,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 45916035,
+        "downloaded": 8468717191,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 19,
+        "num_seeds": 1,
+        "progress": 0.17085119626403564,
+        "ratio": 0.49897676976281496,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 217,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4225693148,
+        "upspeed": 7027220,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 114210526,
+        "up_info_speed": 18347248
+      }
+    },
+    {
+      "ts": 1783071672.399778,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 39782842368,
+        "availability": 1.184999942779541,
+        "category": "FREE|sample",
+        "completed": 8641209994,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 38590266,
+        "downloaded": 8805821017,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.17844871654692515,
+        "ratio": 0.482128819312113,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 227,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4245540090,
+        "upspeed": 1703667,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 120381556,
+        "up_info_speed": 11745177
+      }
+    },
+    {
+      "ts": 1783071681.4350057,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 39492780032,
+        "availability": 1.1920000314712524,
+        "category": "FREE|sample",
+        "completed": 8931272330,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 32519958,
+        "downloaded": 9115068406,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.18443876326650996,
+        "ratio": 0.46593473277769276,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 236,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4247026962,
+        "upspeed": 341232,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 110012540,
+        "up_info_speed": 11998112
+      }
+    },
+    {
+      "ts": 1783071691.9100993,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 39095304192,
+        "availability": 1.1990000009536743,
+        "category": "FREE|sample",
+        "completed": 9328748170,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 29528377,
+        "downloaded": 9520892598,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 19,
+        "num_seeds": 1,
+        "progress": 0.19264699493263776,
+        "ratio": 0.4499076727217588,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 247,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4283522631,
+        "upspeed": 3009645,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 114429693,
+        "up_info_speed": 8372460
+      }
+    },
+    {
+      "ts": 1783071701.4217298,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 38918832128,
+        "availability": 1.2059999704360962,
+        "category": "FREE|sample",
+        "completed": 9505220234,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 25125743,
+        "downloaded": 9689360170,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.1962913009209256,
+        "ratio": 0.4430609218441304,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 256,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4292976849,
+        "upspeed": 1456342,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 102297089,
+        "up_info_speed": 10112045
+      }
+    },
+    {
+      "ts": 1783071711.5906281,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 38705332224,
+        "availability": 1.2130000591278076,
+        "category": "FREE|sample",
+        "completed": 9718720138,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 20328501,
+        "downloaded": 9915583529,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 20,
+        "num_seeds": 1,
+        "progress": 0.2007002649292237,
+        "ratio": 0.43323356426136966,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 266,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4295763594,
+        "upspeed": 206420,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 118507398,
+        "up_info_speed": 5342859
+      }
+    },
+    {
+      "ts": 1783071741.830804,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 37840535552,
+        "availability": 1.2389999628067017,
+        "category": "FREE|sample",
+        "completed": 10583516810,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 25396229,
+        "downloaded": 10760480502,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 11,
+        "num_leechs": 18,
+        "num_seeds": 1,
+        "progress": 0.21855908982754294,
+        "ratio": 0.39926695329278894,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 296,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4296304266,
+        "upspeed": 30066,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 113008622,
+        "up_info_speed": 8298046
+      }
+    },
+    {
+      "ts": 1783071758.97374,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 37346410496,
+        "availability": 1.2519999742507935,
+        "category": "FREE|sample",
+        "completed": 11077641866,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 30371056,
+        "downloaded": 11267103219,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 25,
+        "num_seeds": 1,
+        "progress": 0.22876321426360016,
+        "ratio": 0.38142888357966326,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 313,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4297598602,
+        "upspeed": 89991,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 112261969,
+        "up_info_speed": 4804160
+      }
+    },
+    {
+      "ts": 1783071762.6398897,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 37201461248,
+        "availability": 1.25600004196167,
+        "category": "FREE|sample",
+        "completed": 11222591114,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 31081094,
+        "downloaded": 11399612831,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.23175654590210937,
+        "ratio": 0.37702764038723696,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 317,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4297969127,
+        "upspeed": 85766,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 114151401,
+        "up_info_speed": 5660945
+      }
+    },
+    {
+      "ts": 1783071772.430342,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36894588928,
+        "availability": 1.2639999389648438,
+        "category": "FREE|sample",
+        "completed": 11529463434,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 29768905,
+        "downloaded": 11725752786,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.23809373382900853,
+        "ratio": 0.3665666865441623,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 328,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4298270346,
+        "upspeed": 30769,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 103530448,
+        "up_info_speed": 3041612
+      }
+    },
+    {
+      "ts": 1783071781.441028,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36725751808,
+        "availability": 1.2710000276565552,
+        "category": "FREE|sample",
+        "completed": 11698300554,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 16622586,
+        "downloaded": 11896351853,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.24158037139370134,
+        "ratio": 0.36133612178896607,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 337,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4298581642,
+        "upspeed": 37335,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 97479956,
+        "up_info_speed": 6000191
+      }
+    },
+    {
+      "ts": 1783071791.5689688,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36660051968,
+        "availability": 1.2790000438690186,
+        "category": "FREE|sample",
+        "completed": 11764000394,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 8399084,
+        "downloaded": 11956855557,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.24293713186283458,
+        "ratio": 0.35953236480165335,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 346,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4298876554,
+        "upspeed": 33017,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 112073953,
+        "up_info_speed": 7928723
+      }
+    },
+    {
+      "ts": 1783071823.914659,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36442161152,
+        "availability": 1.3040000200271606,
+        "category": "FREE|sample",
+        "completed": 11981891210,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 6012310,
+        "downloaded": 12180060008,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.24743677213191265,
+        "ratio": 0.3530756156517616,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 377,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4300482186,
+        "upspeed": 34093,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 98146125,
+        "up_info_speed": 4386036
+      }
+    },
+    {
+      "ts": 1783071831.42366,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36393992192,
+        "availability": 1.312000036239624,
+        "category": "FREE|sample",
+        "completed": 12030060170,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 5626525,
+        "downloaded": 12228687905,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 24,
+        "num_seeds": 1,
+        "progress": 0.24843150424643926,
+        "ratio": 0.3516903526699335,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 386,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4300711562,
+        "upspeed": 36792,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 117875328,
+        "up_info_speed": 9294774
+      }
+    },
+    {
+      "ts": 1783071842.0830717,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36340596736,
+        "availability": 1.3199999332427979,
+        "category": "FREE|sample",
+        "completed": 12083455626,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 5189319,
+        "downloaded": 12281358737,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.2495341681788346,
+        "ratio": 0.3502087459624705,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 397,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4301039242,
+        "upspeed": 44807,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 108383452,
+        "up_info_speed": 10902887
+      }
+    },
+    {
+      "ts": 1783071851.7424579,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36272128000,
+        "availability": 1.3289999961853027,
+        "category": "FREE|sample",
+        "completed": 12151924362,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 7820492,
+        "downloaded": 12345220815,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.25094810882734025,
+        "ratio": 0.3484369236047561,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 406,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4301530762,
+        "upspeed": 60589,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 115173884,
+        "up_info_speed": 7875672
+      }
+    },
+    {
+      "ts": 1783071863.3409088,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 36009885696,
+        "availability": 1.3380000591278076,
+        "category": "FREE|sample",
+        "completed": 12414166666,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 24105944,
+        "downloaded": 12608511368,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.25636364699914743,
+        "ratio": 0.34121155245327134,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 418,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4302169738,
+        "upspeed": 45565,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 113174715,
+        "up_info_speed": 3300502
+      }
+    },
+    {
+      "ts": 1783071874.586381,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 35821666304,
+        "availability": 1.3450000286102295,
+        "category": "FREE|sample",
+        "completed": 12602386058,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 21080451,
+        "downloaded": 12800688810,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.2602505458194474,
+        "ratio": 0.3361247628048541,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 427,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4302628490,
+        "upspeed": 37096,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 98317894,
+        "up_info_speed": 2425749
+      }
+    },
+    {
+      "ts": 1783071881.7824278,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 35540729856,
+        "availability": 1.3539999723434448,
+        "category": "FREE|sample",
+        "completed": 12883322506,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 29611539,
+        "downloaded": 13073517868,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.2660521347880827,
+        "ratio": 0.32912652320857333,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 436,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4302841482,
+        "upspeed": 34128,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 132565436,
+        "up_info_speed": 4345647
+      }
+    },
+    {
+      "ts": 1783071899.5495648,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 34849013760,
+        "availability": 1.375,
+        "category": "FREE|sample",
+        "completed": 13575038602,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 46425030,
+        "downloaded": 13766216995,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 20,
+        "num_seeds": 1,
+        "progress": 0.28033669095923897,
+        "ratio": 0.31259027426074654,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 451,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4303185546,
+        "upspeed": 20852,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 114449761,
+        "up_info_speed": 3244728
+      }
+    },
+    {
+      "ts": 1783071901.7569478,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 34575171584,
+        "availability": 1.3830000162124634,
+        "category": "FREE|sample",
+        "completed": 13848880778,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 47342344,
+        "downloaded": 14015975490,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.28599177686474847,
+        "ratio": 0.30703057415235246,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 457,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4303333002,
+        "upspeed": 27029,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 111367597,
+        "up_info_speed": 1849239
+      }
+    },
+    {
+      "ts": 1783071912.1221123,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 34076540928,
+        "availability": 1.3970000743865967,
+        "category": "FREE|sample",
+        "completed": 14347511434,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 51336829,
+        "downloaded": 14546754327,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.29628894597138217,
+        "ratio": 0.29587276070315116,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 467,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4303988362,
+        "upspeed": 69343,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 114959633,
+        "up_info_speed": 3132611
+      }
+    },
+    {
+      "ts": 1783071921.425242,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 33177452544,
+        "availability": 1.409999966621399,
+        "category": "FREE|sample",
+        "completed": 15246599818,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 96148121,
+        "downloaded": 15437535774,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 24,
+        "num_seeds": 1,
+        "progress": 0.31485592539885254,
+        "ratio": 0.2789498640872915,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 476,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4306298506,
+        "upspeed": 244718,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 130264756,
+        "up_info_speed": 5164747
+      }
+    },
+    {
+      "ts": 1783071931.4397676,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 32057933824,
+        "availability": 1.4229999780654907,
+        "category": "FREE|sample",
+        "completed": 16366118538,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 109714311,
+        "downloaded": 16532397716,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 24,
+        "num_seeds": 1,
+        "progress": 0.33797498845518037,
+        "ratio": 0.260649262437572,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 487,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4309157271,
+        "upspeed": 223799,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 118556550,
+        "up_info_speed": 5704504
+      }
+    },
+    {
+      "ts": 1783071941.6488953,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 31184830464,
+        "availability": 1.4359999895095825,
+        "category": "FREE|sample",
+        "completed": 17239221898,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 91596758,
+        "downloaded": 17421121373,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.35600535389161697,
+        "ratio": 0.24742100302913722,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 496,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4310351324,
+        "upspeed": 149123,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 122843637,
+        "up_info_speed": 13241794
+      }
+    },
+    {
+      "ts": 1783071951.4274647,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 30024040448,
+        "availability": 1.4500000476837158,
+        "category": "FREE|sample",
+        "completed": 18400011914,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 106801584,
+        "downloaded": 18541155484,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.3799767061304253,
+        "ratio": 0.23260037313864315,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 506,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4312679684,
+        "upspeed": 216627,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 115804324,
+        "up_info_speed": 23052427
+      }
+    },
+    {
+      "ts": 1783071962.455158,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 28844769280,
+        "availability": 1.4639999866485596,
+        "category": "FREE|sample",
+        "completed": 19579283082,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 113905825,
+        "downloaded": 19779974282,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.40432971069072543,
+        "ratio": 0.2181026355492205,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 517,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4314064522,
+        "upspeed": 120552,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 119538414,
+        "up_info_speed": 11744439
+      }
+    },
+    {
+      "ts": 1783071971.4294448,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 27804139520,
+        "availability": 1.4769999980926514,
+        "category": "FREE|sample",
+        "completed": 20619912842,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 114466287,
+        "downloaded": 20706813785,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.4258196461513235,
+        "ratio": 0.20837989691710554,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 526,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4314883722,
+        "upspeed": 86486,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 114947665,
+        "up_info_speed": 8417320
+      }
+    },
+    {
+      "ts": 1783071981.4387174,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 26674855936,
+        "availability": 1.4900000095367432,
+        "category": "FREE|sample",
+        "completed": 21749196426,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 110721954,
+        "downloaded": 21922579900,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.4491403623846098,
+        "ratio": 0.1968610875948957,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 536,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4315702922,
+        "upspeed": 45316,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 117678968,
+        "up_info_speed": 9599801
+      }
+    },
+    {
+      "ts": 1783071992.115181,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 25458884608,
+        "availability": 1.5049999952316284,
+        "category": "FREE|sample",
+        "completed": 22965167754,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 116952164,
+        "downloaded": 23108187393,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.4742512580797874,
+        "ratio": 0.18677282543188176,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 547,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4315981450,
+        "upspeed": 19919,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 116032004,
+        "up_info_speed": 17715386
+      }
+    },
+    {
+      "ts": 1783072001.429284,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 24488804352,
+        "availability": 1.5180000066757202,
+        "category": "FREE|sample",
+        "completed": 23935248010,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 110137075,
+        "downloaded": 24081633546,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.49428428317128625,
+        "ratio": 0.1792399606843515,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 556,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4316391050,
+        "upspeed": 43050,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 120970918,
+        "up_info_speed": 7943547
+      }
+    },
+    {
+      "ts": 1783072013.4630752,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 23271342080,
+        "availability": 1.5320000648498535,
+        "category": "FREE|sample",
+        "completed": 25152710282,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 118276800,
+        "downloaded": 25262496878,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.5194259681938183,
+        "ratio": 0.17090766343686195,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 566,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4317554314,
+        "upspeed": 125212,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 117209072,
+        "up_info_speed": 11329867
+      }
+    },
+    {
+      "ts": 1783072021.4355464,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 22097297408,
+        "availability": 1.5479999780654907,
+        "category": "FREE|sample",
+        "completed": 26326754954,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 112040624,
+        "downloaded": 26505303633,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 23,
+        "num_seeds": 1,
+        "progress": 0.5436710409362496,
+        "ratio": 0.16298774806795288,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 577,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4320039751,
+        "upspeed": 175447,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 118800114,
+        "up_info_speed": 6863818
+      }
+    },
+    {
+      "ts": 1783072031.4539168,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 21398192128,
+        "availability": 1.5609999895095825,
+        "category": "FREE|sample",
+        "completed": 27025860234,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 79979957,
+        "downloaded": 27226629014,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.5581081903671513,
+        "ratio": 0.15927457908102233,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 586,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4336509876,
+        "upspeed": 2342072,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 70451496,
+        "up_info_speed": 15403043
+      }
+    },
+    {
+      "ts": 1783072041.4039001,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 20672200704,
+        "availability": 1.5759999752044678,
+        "category": "FREE|sample",
+        "completed": 27751851658,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 70807582,
+        "downloaded": 27926448032,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.573100562723202,
+        "ratio": 0.15663204085201865,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 596,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4374176549,
+        "upspeed": 3315550,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 82029543,
+        "up_info_speed": 8652418
+      }
+    },
+    {
+      "ts": 1783072051.4290864,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 19943620608,
+        "availability": 1.5910000801086426,
+        "category": "FREE|sample",
+        "completed": 28480431754,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 68813308,
+        "downloaded": 28670916987,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.5881463934718021,
+        "ratio": 0.15443646326372032,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 607,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4427835018,
+        "upspeed": 4145535,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 78662033,
+        "up_info_speed": 11492973
+      }
+    },
+    {
+      "ts": 1783072061.4332178,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 19323191296,
+        "availability": 1.6039999723434448,
+        "category": "FREE|sample",
+        "completed": 29100861066,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 71090912,
+        "downloaded": 29253678366,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.6009588137823103,
+        "ratio": 0.15201745839827766,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 616,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4447069834,
+        "upspeed": 1571979,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 130223176,
+        "up_info_speed": 7583595
+      }
+    },
+    {
+      "ts": 1783072072.458092,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 18500730880,
+        "availability": 1.6230000257492065,
+        "category": "FREE|sample",
+        "completed": 29923321482,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 63479465,
+        "downloaded": 30113361381,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 21,
+        "num_seeds": 1,
+        "progress": 0.6179433571214673,
+        "ratio": 0.14832943454855424,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 628,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4466697866,
+        "upspeed": 854705,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 94579140,
+        "up_info_speed": 16263755
+      }
+    },
+    {
+      "ts": 1783072081.402215,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 17711136768,
+        "availability": 1.6380000114440918,
+        "category": "FREE|sample",
+        "completed": 30712915594,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 81895301,
+        "downloaded": 30922546320,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 22,
+        "num_seeds": 1,
+        "progress": 0.6342491818818011,
+        "ratio": 0.1451937741652318,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 637,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4489761207,
+        "upspeed": 3414134,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 94091622,
+        "up_info_speed": 29779958
+      }
+    },
+    {
+      "ts": 1783072091.4373205,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 17086529536,
+        "availability": 1.6510000228881836,
+        "category": "FREE|sample",
+        "completed": 31337522826,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 80540851,
+        "downloaded": 31615521682,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 25,
+        "num_seeds": 1,
+        "progress": 0.6471478799777529,
+        "ratio": 0.14334528142802133,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 646,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4531935853,
+        "upspeed": 5788432,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 109896002,
+        "up_info_speed": 27145111
+      }
+    },
+    {
+      "ts": 1783072101.5864935,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 16313221120,
+        "availability": 1.6660000085830688,
+        "category": "FREE|sample",
+        "completed": 32110831242,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 74730324,
+        "downloaded": 32387493392,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 20,
+        "num_seeds": 1,
+        "progress": 0.6631173905469849,
+        "ratio": 0.14176091722905879,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 656,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4591280770,
+        "upspeed": 4735990,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 107760725,
+        "up_info_speed": 7673821
+      }
+    },
+    {
+      "ts": 1783072111.4451535,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 15597322240,
+        "availability": 1.683000087738037,
+        "category": "FREE|sample",
+        "completed": 32826730122,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 75426069,
+        "downloaded": 33126560501,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 19,
+        "num_seeds": 1,
+        "progress": 0.6779013428409443,
+        "ratio": 0.13972575727746545,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 667,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4628633752,
+        "upspeed": 4060664,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 102132500,
+        "up_info_speed": 23750003
+      }
+    },
+    {
+      "ts": 1783072126.6732452,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 14721875968,
+        "availability": 1.7039999961853027,
+        "category": "FREE|sample",
+        "completed": 33702176394,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 65835338,
+        "downloaded": 33990560583,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 20,
+        "num_seeds": 1,
+        "progress": 0.6959800915060806,
+        "ratio": 0.1364339473212271,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 682,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4637466352,
+        "upspeed": 1133300,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 132240272,
+        "up_info_speed": 13067204
+      }
+    },
+    {
+      "ts": 1783072132.4807417,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 14302986240,
+        "availability": 1.7130000591278076,
+        "category": "FREE|sample",
+        "completed": 34121066122,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 67460338,
+        "downloaded": 34424351948,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 19,
+        "num_seeds": 1,
+        "progress": 0.7046305391156391,
+        "ratio": 0.13521105204917075,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 688,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4654552843,
+        "upspeed": 1921641,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 123159755,
+        "up_info_speed": 12919618
+      }
+    },
+    {
+      "ts": 1783072141.7289321,
+      "torrent": {
+        "added_on": 1783071443,
+        "amount_left": 13823033344,
+        "availability": 1.7269999980926514,
+        "category": "FREE|sample",
+        "completed": 34601019018,
+        "completion_on": null,
+        "dl_limit": 0,
+        "dlspeed": 59392859,
+        "downloaded": 34919080752,
+        "name": "high-load-fixture",
+        "num_complete": 1,
+        "num_incomplete": 13,
+        "num_leechs": 19,
+        "num_seeds": 1,
+        "progress": 0.7145419957697013,
+        "ratio": 0.13335733340383782,
+        "seeding_time": 0,
+        "size": 48424052362,
+        "state": "downloading",
+        "tags": "",
+        "time_active": 697,
+        "total_size": 48424052362,
+        "up_limit": 89128960,
+        "uploaded": 4656715494,
+        "upspeed": 445651,
+        "tracker": "tracker.example.test",
+        "bufferStorage": {
+          "known": true,
+          "sharedPeers": 0
+        }
+      },
+      "server": {
+        "dl_info_speed": 107717697,
+        "up_info_speed": 5066362
+      }
+    }
+  ]
+}
