@@ -17,6 +17,7 @@ const VARIANTS = {
         bandwidthCompetition: { lowReturnSeconds: 180 }, highLoadLowReturn: { sustainedSeconds: 120 } },
     recovery_large_off: { recoveryLargeReclaim: { enabled: false } },
     recovery_group_off: { recoveryGroupFallback: { enabled: false } },
+    recovery_insufficient_off: { recoveryGroupFallback: { allowInsufficientDirect: false } },
     recovery_large_group_off: { recoveryLargeReclaim: { enabled: false }, recoveryGroupFallback: { enabled: false } },
     normal_finish15: { blackCar: { finishGraceGiB: 1, finishGraceSeconds: 15 } },
     previous_finish: { blackCar: { fastFinishGraceGiB: 4, fastFinishGraceSeconds: 45 } }
@@ -33,9 +34,12 @@ function resolveVariant(policy, variant) {
     if (!Object.hasOwn(VARIANTS, variant)) throw new Error('unknown variant');
     const required = { recent_evidence_off: 'lowReturnEvidence', recovery_large_off: 'recoveryLargeReclaim',
         recovery_group_off: 'recoveryGroupFallback', recovery_large_group_off: 'recoveryGroupFallback',
+        recovery_insufficient_off: 'recoveryGroupFallback',
         confirmation_v11: 'lowReturnEvidence' }[variant];
     if (required && !policy.profile[required]?.enabled)
         throw new Error(`variant ${variant} requires enabled ${required} in ${policy.build}; select a compatible client/window`);
+    if (variant === 'recovery_insufficient_off' && !policy.profile.recoveryGroupFallback?.allowInsufficientDirect)
+        throw new Error('variant recovery_insufficient_off requires enabled allowInsufficientDirect; select a compatible v14 window');
     if (variant === 'recovery_large_off' && policy.profile.recoveryGroupFallback?.enabled)
         throw new Error('variant recovery_large_off requires group fallback disabled; use explicit recovery_large_group_off');
     const config = merge(policy.profile, VARIANTS[variant]);
@@ -106,7 +110,7 @@ async function main() {
         throw new Error('duplicate worker flag');
     const requestedVariant = args[0] === '--variant' && args.length === 2 ? args[1] : null;
     if (args.length && !requestedVariant) throw new Error('invalid worker arguments');
-    let frames = 0, peakHeapBytes = 0;
+    let frames = 0, peakHeapBytes = 0, pendingFrame = null;
     const started = performance.now();
     const maps = new Map();
     const contexts = new Map();
@@ -114,9 +118,19 @@ async function main() {
     const invokeAll = new vm.Script('for (const t of md.torrents) policy(md, t)');
     const invokeBatch = new vm.Script('if (md.torrents.length) policy(md, md.torrents[0])');
     for await (const line of inputLines(process.stdin)) {
-        const item = JSON.parse(line);
+        let item = JSON.parse(line);
+        if (pendingFrame) {
+            // Standalone JSON parsing prevents payloads from changing their metadata envelope.
+            item = { ...pendingFrame, frame: item };
+            pendingFrame = null;
+        } else if (header?.frameEncoding === 'split-json-v1') {
+            if (item.type !== 'frame-meta') throw new Error('expected frame metadata');
+            pendingFrame = item;
+            continue;
+        }
         if (item.type === 'header') {
             header = item;
+            if (header.frameEncoding !== undefined && header.frameEncoding !== 'split-json-v1') throw new Error('unknown frame encoding');
             if (!Array.isArray(header.variants) || !header.variants.length || header.variants.length > 6 ||
                 new Set(header.variants).size !== header.variants.length ||
                 header.variants.some(v => !Object.hasOwn(VARIANTS, v))) throw new Error('unknown variant');
@@ -197,7 +211,8 @@ async function main() {
                     reasons: {}, emergencyRankingEvaluations: 0, recoveryRankingEvaluations: 0,
                     precriticalRankingEvaluations: 0, precriticalHeldEvaluations: 0,
                     planningChangedEvaluations: 0, groupPlanEvaluations: 0,
-                    recoveryGroupFallbackEvaluations: 0, recoveryGroupFallbackSelections: 0, emergencyCandidateTiers: {},
+                    recoveryGroupFallbackEvaluations: 0, recoveryGroupFallbackSelections: 0,
+                    recoveryInsufficientDirectEvaluations: 0, recoveryInsufficientDirectSelections: 0, emergencyCandidateTiers: {},
                     firstCandidates: [], uniqueKeys: new Set(), builds: new Set(), variantProfiles: new Map(),
                     evaluationMode: runner.batchObserve ? 'batch-observe-first-call' : 'reference-all-calls' };
                 summaries.set(key, summary);
@@ -213,6 +228,10 @@ async function main() {
             if (state?.decision?.some(c => c.groupReclaim)) summary.groupPlanEvaluations++;
             if (state?.latest?.recoveryGroupFallback?.active) summary.recoveryGroupFallbackEvaluations++;
             if (state?.latest?.recoveryGroupFallback?.selected) summary.recoveryGroupFallbackSelections++;
+            if (state?.latest?.recoveryGroupFallback?.insufficientDirect) {
+                summary.recoveryInsufficientDirectEvaluations++;
+                if (state.latest.recoveryGroupFallback.selected) summary.recoveryInsufficientDirectSelections++;
+            }
             for (const c of state?.decision || []) {
                 summary.candidateOccurrences++;
                 if (c.emergency) summary.emergencyCandidateTiers[c.emergency.tier] =
@@ -240,6 +259,7 @@ async function main() {
             }
         }
     }
+    if (pendingFrame) throw new Error('incomplete frame payload');
     if (!header || !frames) throw new Error('missing replay input');
     const clients = Array.from(summaries.values(), s => {
         const { uniqueKeys, builds, variantProfiles, ...rest } = s;
@@ -250,6 +270,7 @@ async function main() {
     process.stdout.write(JSON.stringify({ from: header.from, to: header.to, clients,
         workerMetrics: { frames, contexts: contexts.size,
             sameRealmIntrinsicContexts: [...contexts.values()].filter(r => r.boundIntrinsics).length,
+            frameEncoding: header.frameEncoding || 'inline-json',
             elapsedSeconds: (performance.now() - started) / 1000,
             peakRssKiB: process.resourceUsage().maxRSS,
             userCpuSeconds: process.resourceUsage().userCPUTime / 1e6,

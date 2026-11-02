@@ -12,7 +12,15 @@ node --test tools/buffer-policy/test-*.cjs
 python3 -m unittest discover -s tools/vertex-telemetry -p 'test_*.py'
 ```
 
-## Recovery group fallback (v13)
+## Effective direct-reclaim comparison (v14)
+
+`recoveryGroupFallback.allowInsufficientDirect` is a separate **default-off** opt-in; the parent fallback and fresh physical-trend forecasting must be enabled. In sustained **non-critical** recovery, a complete ordinary baseline may be compared with the existing safe cold groups when **every qualified cold/quiet completed direct-reclaim estimate in the same merged safety tier** is below the observed net space consumption over one rounded deletion cadence. Cadence is derived from the existing action interval/cooldown; the demand is capped at the current recovery deficit. Download traffic alone, flat/rising free space, stale or insufficient trend history cannot activate this comparison.
+
+Any sufficiently large qualified cold/quiet completed direct target keeps priority. Higher-risk incomplete/soft-protected inventory is not treated as same-tier recovery capacity; its existing eligibility and risk ordering are not relaxed. A group must still pass all existing member, summed-upload, sharing-identity, predicted-release-headroom, deadline and cost-improvement checks. Without a safe significantly better group, the original capped-useful baseline is unchanged; no incidental direct-target reranking. Black-car/bandwidth priorities, incomplete baselines, critical handling, hard/ordinary protections, upload EMA/confirmation parameters, one-per-round, cooldown, pending and return-time guards are unchanged. A last member can finish through the v13 rule, while a sufficiently effective direct alternative cancels a multi-step plan.
+
+Metadata discloses trend readiness, maximum safe-completed **estimated** direct bytes, consumption per slot, cadence and whether the insufficient-direct condition was active. `recoveryInsufficientDirectEvaluations`/`Selections` count evaluations, not actual deletion success. The source does not read or change RSS admission or downloader minimum-free-space settings. A bounded comparison does not guarantee elimination of critical periods or improved future upload.
+
+## Recovery group fallback (v13; v14 opt-in disabled)
 
 `recoveryGroupFallback.enabled` defaults to **false**, and requires effective recovery, planning, shared-group support and execution guards. When enabled it permits the **existing bounded, cold, fully qualified shared-group planner** in sustained non-critical recovery only if no qualified immediate release exists. A plan's last member may finish if it is itself the ordinary capped-useful baseline.
 

@@ -1,4 +1,4 @@
-// Vertex Buffer 优先策略 v4，监测格式 v10 兼容扩展：v13 恢复阶段无直接回收时的有界共享组兜底；返回事件 v1。
+// Vertex Buffer 优先策略 v4，监测格式 v10 兼容扩展：v14 新鲜趋势支持的低效直接回收共享组比较；返回事件 v1。
 // 默认 observe：记录建议，永远返回 false；执行模式为 delete。
 // 不配置 Vertex 更新/删除 Cron；不要叠加规则 fitTime。
 (maindata, torrent) => {
@@ -253,7 +253,7 @@
         emergencyReclaim: { enabled: true, retainUntilRecovered: true },
         criticalLargeReclaim: { enabled: false }, // 仅实时 critical 合并无显著上传的冷/安静完成档。
         recoveryLargeReclaim: { enabled: false, minTargetGiB: 4, minPressureSeconds: 120 },
-        recoveryGroupFallback: { enabled: false }, // 只在无合格当步回收时允许安全的有界共享组。
+        recoveryGroupFallback: { enabled: false, allowInsufficientDirect: false }, // v14 单独开启：直接回收不足一个删除节奏的净消耗时比较安全冷组。
         // 新鲜区间计数取代低回报判断的 EMA；仅已确认低回报任务改用绝对上传保护，其他路径不变。
         lowReturnEvidence: { enabled: false, maxEvidenceGapSeconds: 60, materialUploadMiB: 8 },
         smallDeficitPlanning: { enabled: false }, // 小缺口仍比较直接回收成本，不开启新组计划。
@@ -395,6 +395,7 @@
         stalledQualifiedOccurrences: 0, stalledEligibleOccurrences: 0, smallDeficitPlanningEvaluations: 0,
         recoveryLargeEvaluations: 0, recoveryLargeChangedEvaluations: 0,
         recoveryGroupFallbackEvaluations: 0, recoveryGroupFallbackSelections: 0,
+        recoveryInsufficientDirectEvaluations: 0, recoveryInsufficientDirectSelections: 0,
         lowReturnRecentQualifiedOccurrences: 0, lowReturnLegacyProtectionBypassed: 0, lowReturnMaterialUploadProtected: 0,
         sharedDataKnownOccurrences: 0, sharedDataTaskOccurrences: 0, torrentOnlyCandidateOccurrences: 0,
         spacePressureEvaluations: 0, ioHighEvaluations: 0, ioPressureEvaluations: 0,
@@ -480,9 +481,12 @@
                 config.precriticalHold.enabled, config.reclaimPlanning.enabled, config.sharedGroupReclaim.enabled,
                 config.criticalLargeReclaim.enabled, config.smallDeficitPlanning.enabled, config.stalledCleanup.enabled,
                 config.recoveryLargeReclaim.enabled, config.recoveryGroupFallback.enabled,
+                config.recoveryGroupFallback.allowInsufficientDirect,
                 config.lowReturnEvidence.enabled].every(x => typeof x === 'boolean') ||
             (config.recoveryGroupFallback.enabled && (!config.recoveryLargeReclaim.enabled ||
                 !config.reclaimPlanning.enabled || !config.sharedGroupReclaim.enabled || !config.executionGuard.enabled)) ||
+            (config.recoveryGroupFallback.enabled && config.recoveryGroupFallback.allowInsufficientDirect &&
+                !config.precriticalReclaim.enabled) ||
             (config.recoveryLargeReclaim.enabled && (!config.emergencyReclaim.enabled || !config.executionGuard.enabled)) ||
             config.recoveryLargeReclaim.minTargetGiB < 1 || config.recoveryLargeReclaim.minPressureSeconds < 60 ||
             (config.lowReturnEvidence.enabled && !config.executionGuard.enabled) ||
@@ -758,7 +762,7 @@
                 while (root.stalledV1.size > 32) root.stalledV1.delete(root.stalledV1.keys().next().value);
             }
             const planGroups = new Map();
-            let bestPlannedDirect = null;
+            let bestPlannedDirect = null, maxSafeCompletedDirectBytes = 0;
             let storageKnown = 0;
             let sharedDataTasks = 0;
             const shortlist = [];
@@ -1237,6 +1241,10 @@
                     const cost = useful > 0 ? (Math.max(0, futureBenefit) + planner.actionCostMiB * MiB +
                         Math.max(0, storage.directReclaimBytes - targetBytes) / GiB * planner.overshootCostMiBPerGiB * MiB) / useful : Infinity;
                     const option = { candidate, risk, cost, rankingUpload };
+                    // 只比较同一已合并的冷/安静完成安全档；不拿更高风险的未完成或软保护
+                    // 大目标冒充当前安全直接回收能力，也不为选组放宽其资格。
+                    if (candidate.complete && candidate.emergency && candidate.emergency.rank <= 1)
+                        maxSafeCompletedDirectBytes = Math.max(maxSafeCompletedDirectBytes, storage.directReclaimBytes);
                     Object.defineProperty(candidate, 'planOption', { value: option });
                     if (planningActive && useful > 0 && (!bestPlannedDirect || risk < bestPlannedDirect.risk ||
                         (risk === bestPlannedDirect.risk && (cost < bestPlannedDirect.cost ||
@@ -1254,15 +1262,25 @@
             }
             // 单步成本近似，不做组合搜索；共享组最多 3(配置上限4)成员，每次仍仅发放一个。
             const baseline = shortlist[0];
-            // 不让多步组压过任何已合格的当步直接回收，更不能压过黑车/带宽优先级。
-            // 允许现有组的最后成员在其本身就是 capped-useful 基线时完成，保留计划闭环。
+            // v13 保持任意正直接回收优先；v14 单独 opt-in 仅在新鲜物理趋势证明所有
+            // 同等安全档的冷/安静完成直接目标均不足一个删除节奏净消耗时，允许原冷组成本比较；无更优安全组则回退。
+            // 黑车/带宽、critical、普通资格不变；现有组最后成员本身是基线时可完成闭环。
             const activeMembers = state.activeGroup && storageGroups.get(state.activeGroup.key);
             const finishingRecoveryGroup = Boolean(activeMembers && activeMembers.size === 1 && baseline &&
                 activeMembers.has(baseline.hash) && baseline.storage.directReclaimBytes > 0 &&
                 planGroups.has(state.activeGroup.key));
+            const cadence = Math.ceil(config.disk.cooldownSeconds / pc.actionIntervalSeconds) * pc.actionIntervalSeconds;
+            const effectiveTrendReady = Boolean(pressureFresh && state.spaceTrend && state.spaceTrend.intervals >= pc.minIntervals &&
+                continuous && interval <= pc.maxEvidenceGapSeconds);
+            const consumptionPerSlotBytes = effectiveTrendReady ? Math.min(targetBytes,
+                state.spaceTrend.rate * Math.max(pc.actionIntervalSeconds, cadence)) : 0;
+            const insufficientRecoveryDirect = Boolean(config.recoveryGroupFallback.enabled &&
+                config.recoveryGroupFallback.allowInsufficientDirect && recoveryLargeActive && effectiveTrendReady &&
+                baseline && baseline.priority === 2 && baseline.complete && maxSafeCompletedDirectBytes > 0 &&
+                maxSafeCompletedDirectBytes < consumptionPerSlotBytes);
             const recoveryGroupFallbackActive = config.recoveryGroupFallback.enabled && recoveryLargeActive &&
                 Boolean(baseline && baseline.priority === 2 &&
-                    ((baseline.storage.directReclaimBytes === 0 && !bestPlannedDirect) || finishingRecoveryGroup));
+                    ((baseline.storage.directReclaimBytes === 0 && !bestPlannedDirect) || finishingRecoveryGroup || insufficientRecoveryDirect));
             const effectiveRecoveryDirectPriority = recoveryLargeActive && !recoveryGroupFallbackActive;
             const planningSummary = { enabled: planner.enabled, active: planningActive, changed: false,
                 baselineHash: baseline ? baseline.hash : null, eligibleGroups: 0, blockedGroups: {},
@@ -1286,7 +1304,6 @@
                     planGroups.get(plan.key).some(o => o.candidate.guardIdentity.addedTime !== plan.identities.get(o.candidate.hash)))
                     cancelGroup('member-ineligible');
             }
-            const cadence = Math.ceil(config.disk.cooldownSeconds / pc.actionIntervalSeconds) * pc.actionIntervalSeconds;
             const groupOptions = [];
             if (groupConfig.enabled && !critical && !effectiveRecoveryDirectPriority && state.spacePressure) for (const [groupKey, options] of planGroups) {
                 const members = storageGroups.get(groupKey), continuing = Boolean(state.activeGroup && state.activeGroup.key === groupKey);
@@ -1320,7 +1337,7 @@
                 const selected = options.reduce((a, b) => compare(a.candidate, b.candidate) <= 0 ? a : b).candidate;
                 groupOptions.push({ candidate: selected, risk: 0, cost, continuing, key: groupKey, options, eventual, benefit, delay, freeAtRelease });
             }
-            // 有效恢复存在直接回收时仍保留 capped-useful；只有无直接回收的显式兜底可选组。
+            // 默认保持 capped-useful；v14 只允许通过原资格/预测/改善门槛的冷组替代低效直接目标。
             if (baseline && baseline.priority === 2 && !critical && !effectiveRecoveryDirectPriority && (planningActive || state.activeGroup)) {
                 let choice = baseline.planOption;
                 if (choice && bestPlannedDirect && bestPlannedDirect.risk <= choice.risk &&
@@ -1334,7 +1351,8 @@
                 }
                 if (bestGroup && (bestGroup.continuing || (choice && bestGroup.risk <= choice.risk &&
                     bestGroup.cost < choice.cost * (1 - planner.minImprovementFraction)))) choice = bestGroup;
-                if (choice) {
+                // v14 没有安全且成本显著更优的组时不重排直接候选、不改变原基线。
+                if (choice && (!insufficientRecoveryDirect || choice.options)) {
                     const selected = choice.candidate;
                     if (choice.options) {
                         const plan = choice.continuing ? state.activeGroup : {
@@ -1401,7 +1419,13 @@
                     baselineHash: recoveryLargeActive && legacyEmergencyBest ? legacyEmergencyBest.hash : null },
                 recoveryGroupFallback: { enabled: config.recoveryGroupFallback.enabled, active: recoveryGroupFallbackActive,
                     finishing: recoveryGroupFallbackActive && finishingRecoveryGroup,
-                    selected: recoveryGroupFallbackActive && Boolean(decision[0] && decision[0].groupReclaim) },
+                    selected: recoveryGroupFallbackActive && Boolean(decision[0] && decision[0].groupReclaim),
+                    allowInsufficientDirect: config.recoveryGroupFallback.allowInsufficientDirect,
+                    insufficientDirect: insufficientRecoveryDirect, trendReady: effectiveTrendReady,
+                    maxSafeCompletedDirectEstimateGiB: maxSafeCompletedDirectBytes / GiB,
+                    consumptionPerSlotGiB: consumptionPerSlotBytes / GiB,
+                    actionCadenceSeconds: Math.max(pc.actionIntervalSeconds, cadence) },
+
                 stalledCleanup: { enabled: stallConfig.enabled, tracked: stallStore ? stallStore.tasks.size : 0,
                     qualified: stalledQualifiedCount, eligible: stalledEligibleCount, watch: stalledWatch },
                 evaluationMs: Math.round((finished - started) * 1000) / 1000,
@@ -1461,6 +1485,8 @@
             w.recoveryLargeChangedEvaluations += state.latest.recoveryLargeReclaim.changed ? 1 : 0;
             w.recoveryGroupFallbackEvaluations += recoveryGroupFallbackActive ? 1 : 0;
             w.recoveryGroupFallbackSelections += state.latest.recoveryGroupFallback.selected ? 1 : 0;
+            w.recoveryInsufficientDirectEvaluations += insufficientRecoveryDirect ? 1 : 0;
+            w.recoveryInsufficientDirectSelections += insufficientRecoveryDirect && state.latest.recoveryGroupFallback.selected ? 1 : 0;
             w.stalledQualifiedOccurrences += stalledQualifiedCount;
             w.stalledEligibleOccurrences += stalledEligibleCount;
             w.groupPlanEvaluations += decision.some(c => c.groupReclaim) ? 1 : 0;

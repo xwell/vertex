@@ -24,7 +24,10 @@ const v12=require('./v12-profile.cjs');
 const inputs={v11:{executionGuard:{enabled:true}},
  v12:{...v12,executionGuard:{enabled:true}},
  v13:{...v12,maxDelete:1,executionGuard:{enabled:true},reclaimPlanning:{enabled:true},
-      sharedGroupReclaim:{enabled:true},recoveryGroupFallback:{enabled:true}},hdd:{diskType:'HDD'}};
+      sharedGroupReclaim:{enabled:true},recoveryGroupFallback:{enabled:true}},
+ v14:{...v12,maxDelete:1,executionGuard:{enabled:true},precriticalReclaim:{enabled:true},
+      reclaimPlanning:{enabled:true},sharedGroupReclaim:{enabled:true},
+      recoveryGroupFallback:{enabled:true,allowInsufficientDirect:true}},hdd:{diskType:'HDD'}};
 console.log(JSON.stringify(Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,render(v)]))));
 """
         cls.policies = json.loads(subprocess.check_output(['node', '-e', code], cwd=ROOT, text=True))
@@ -57,7 +60,7 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(inputs).map(([k,v])
     def test_defaults_pass_real_v11_v12_hdd_and_mixed_builds(self):
         before = copy.deepcopy(self.policies)
         compatible = DEFAULT_VARIANTS + ['normal120', 'normal_finish15']
-        for names in (['v11'], ['v12'], ['v13'], ['hdd'], ['v11', 'v12']):
+        for names in (['v11'], ['v12'], ['v13'], ['v14'], ['hdd'], ['v11', 'v12'], ['v13', 'v14']):
             self.write_input(names, compatible)
             original = self.path.read_bytes()
             for variant in compatible:
@@ -121,6 +124,18 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(inputs).map(([k,v])
         self.write_input(['v12'], ['recovery_group_off'])
         with self.assertRaisesRegex(RuntimeError, 'requires enabled recoveryGroupFallback'):
             self.run_variant('recovery_group_off')
+
+    def test_v14_ablation_changes_only_its_opt_in_and_rejects_older_profiles(self):
+        self.write_input(['v14'], ['recovery_insufficient_off', 'recovery_group_off'])
+        self.assertEqual(self.run_variant('recovery_insufficient_off')['variantProfiles'][0]['changes'],
+                         {'recoveryGroupFallback.allowInsufficientDirect': {'before': True, 'after': False}})
+        # Parent off is explicit and leaves the inert child setting untouched.
+        self.assertEqual(sorted(self.run_variant('recovery_group_off')['variantProfiles'][0]['changes']),
+                         ['recoveryGroupFallback.enabled'])
+        for name in ('v12', 'v13'):
+            self.write_input([name], ['recovery_insufficient_off'])
+            with self.assertRaisesRegex(RuntimeError, 'requires enabled'):
+                self.run_variant('recovery_insufficient_off')
 
     def test_requested_variants_are_supported_and_defaults_bounded(self):
         self.assertEqual(len(DEFAULT_VARIANTS), 4)

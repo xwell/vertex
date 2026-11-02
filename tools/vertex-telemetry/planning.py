@@ -5,7 +5,8 @@ COUNTERS = ('precriticalHeldEvaluations', 'planningChangedEvaluations', 'groupPl
             'groupPlanReturns', 'groupPlanCompletions', 'criticalLargeEvaluations', 'criticalLargeChangedEvaluations',
             'stalledQualifiedOccurrences', 'stalledEligibleOccurrences', 'smallDeficitPlanningEvaluations',
             'recoveryLargeEvaluations', 'recoveryLargeChangedEvaluations',
-            'recoveryGroupFallbackEvaluations', 'recoveryGroupFallbackSelections', 'lowReturnRecentQualifiedOccurrences',
+            'recoveryGroupFallbackEvaluations', 'recoveryGroupFallbackSelections',
+            'recoveryInsufficientDirectEvaluations', 'recoveryInsufficientDirectSelections', 'lowReturnRecentQualifiedOccurrences',
             'lowReturnLegacyProtectionBypassed', 'lowReturnMaterialUploadProtected')
 MAPS = ('precriticalHoldExits', 'groupPlanCancellations')
 
