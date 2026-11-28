@@ -1,7 +1,7 @@
 const util = require('./util');
 const redis = require('./redis');
-const logger = require('./logger');
 const { JSDOM } = require('jsdom');
+const requestMTeam = require('./mteam-api');
 
 const getDocument = async function (url, cookie) {
   let body;
@@ -33,23 +33,8 @@ const _free = async function (url, cookie) {
 // cookie = apikey
 const _freeMTeam = async function (url, cookie) {
   const tid = url.match(/\/(\d+)/)[1];
-  // const host = new URL(url).host;
-  const { body } = await util.requestPromise({
-    url: 'https://api.m-team.cc/api/torrent/detail',
-    method: 'POST',
-    headers: {
-      'x-api-key': cookie
-    },
-    formData: {
-      id: tid
-    },
-    json: true
-  });
-  if (!body.data) {
-    logger.error(body);
-    throw new Error('疑似登录状态失效, 请检查 Api Key');
-  }
-  return body.data.status?.discount.indexOf('FREE') !== -1;
+  const data = await requestMTeam(cookie, '/api/torrent/detail', { id: tid }, { form: true });
+  return typeof data.status?.discount === 'string' && data.status.discount.includes('FREE');
 };
 
 const _freeOpencd = async function (url, cookie) {

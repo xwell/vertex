@@ -1,35 +1,5 @@
-const logger = require('../logger');
-const util = require('../util');
 const moment = require('moment');
-
-const _api = async function (cookie, path, data, type = 'form') {
-  logger.debug('M-Team, Wait 2.5s.');
-  await util.sleep(2500);
-  if (type === 'form') {
-    const { body } = await util.requestPromise({
-      url: `https://api.m-team.cc${path}`,
-      method: 'POST',
-      headers: {
-        'x-api-key': cookie
-      },
-      formData: data,
-      json: true
-    });
-    return body.data;
-  }
-  if (type === 'json') {
-    const { body } = await util.requestPromise({
-      url: `https://api.m-team.cc${path}`,
-      method: 'POST',
-      headers: {
-        'x-api-key': cookie
-      },
-      body: data,
-      json: true
-    });
-    return body.data;
-  }
-};
+const requestMTeam = require('../mteam-api');
 
 class Site {
   constructor () {
@@ -40,7 +10,7 @@ class Site {
 
   async getInfo () {
     const info = {};
-    const profile = await _api(this.cookie, '/api/member/profile', {}, 'json');
+    const profile = await requestMTeam(this.cookie, '/api/member/profile', {});
     if (!profile) {
       throw new Error('疑似登录状态失效, 请检查 Api Key');
     }
@@ -53,7 +23,7 @@ class Site {
     // 下载
     info.download = profile.memberCount.downloaded;
 
-    const peerlist = await _api(this.cookie, '/api/tracker/myPeerStatus', {}, 'json');
+    const peerlist = await requestMTeam(this.cookie, '/api/tracker/myPeerStatus', {});
     if (!peerlist) {
       throw new Error('疑似登录状态失效, 请检查 Api Key');
     }
@@ -67,7 +37,7 @@ class Site {
     let page = 1;
     const pageSize = 100;
     while (true) {
-      const _seedinglist = await _api(this.cookie, '/api/member/getUserTorrentList', { userid: info.uid, type: 'SEEDING', pageNumber: page, pageSize }, 'json');
+      const _seedinglist = await requestMTeam(this.cookie, '/api/member/getUserTorrentList', { userid: info.uid, type: 'SEEDING', pageNumber: page, pageSize });
       if (!_seedinglist) {
         throw new Error('疑似登录状态失效, 请检查 Api Key');
       }
@@ -88,12 +58,12 @@ class Site {
 
   async searchTorrent (keyword) {
     const categorymap = {};
-    const _categorylist = await _api(this.cookie, '/api/torrent/categoryList', {}, 'json');
+    const _categorylist = await requestMTeam(this.cookie, '/api/torrent/categoryList', {});
     for (const category of _categorylist.list) {
       categorymap[category.id] = category;
     }
     const torrentList = [];
-    const _torrentlist = await _api(this.cookie, '/api/torrent/search', { mode: 'normal', categories: [], keyword, pageNumber: 1, pageSize: 100 }, 'json');
+    const _torrentlist = await requestMTeam(this.cookie, '/api/torrent/search', { mode: 'normal', categories: [], keyword, pageNumber: 1, pageSize: 100 });
     if (!_torrentlist) {
       throw new Error('疑似登录状态失效, 请检查 Api Key');
     }
@@ -123,7 +93,7 @@ class Site {
       torrentList.push(torrent);
     }
     if (this.adult) {
-      const _torrentlist = await _api(this.cookie, '/api/torrent/search', { mode: 'adult', categories: [], keyword, pageNumber: 1, pageSize: 100 }, 'json');
+      const _torrentlist = await requestMTeam(this.cookie, '/api/torrent/search', { mode: 'adult', categories: [], keyword, pageNumber: 1, pageSize: 100 });
       if (!_torrentlist) {
         throw new Error('疑似登录状态失效, 请检查 Api Key');
       }
@@ -161,8 +131,8 @@ class Site {
 
   async getDownloadLink (link) {
     const tid = link.match(/\/(\d+)/)[1];
-    const dltoken = await _api(this.cookie, '/api/torrent/genDlToken', { id: tid }, 'form');
-    return dltoken;
+    // A malformed response may have followed successful token issuance; do not repeat it.
+    return await requestMTeam(this.cookie, '/api/torrent/genDlToken', { id: tid }, { form: true, retryInvalidJson: false });
   }
 };
 module.exports = Site;
