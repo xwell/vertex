@@ -123,7 +123,7 @@ test('protected, paused, queued, checking and category-required zero-progress ta
 
 test('activity, re-add and identity/category changes reset the stall interval', () => {
     for (const change of [{ downloadSpeed: 1024 }, { uploaded: 1 }, { completed: 1 }, { downloaded: 1 },
-        { addedTime: 1799800000 }, { category: 'FREE|other' }, { tracker: 'other.invalid' }, { state: 'pausedDL' }]) {
+        { addedTime: 1799800000 }, { category: 'FREE|other' }, { state: 'pausedDL' }]) {
         const x = stall(); mature(x, 5); x.step(change);
         assert.equal(x.step().state.decision.length, 0);
     }

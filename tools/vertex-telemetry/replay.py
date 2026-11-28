@@ -22,7 +22,8 @@ import replay_status
 DEFAULT_VARIANTS = ['baseline', 'fast90_normal90', 'normal150_unknown180', 'previous_finish']
 VARIANTS = DEFAULT_VARIANTS + ['normal120', 'normal_finish15', 'fast90', 'normal150',
                                'recent_evidence_off', 'confirmation_v11', 'recovery_large_off',
-                               'recovery_group_off', 'recovery_large_group_off', 'recovery_insufficient_off']
+                               'recovery_group_off', 'recovery_large_group_off', 'recovery_insufficient_off', 'inventory_off',
+                               'critical_capacity_off', 'group_phase_off', 'recovery_tail_off', 'group_start_off']
 
 
 def remaining(deadline):

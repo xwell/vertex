@@ -1,4 +1,4 @@
-// Vertex Buffer 优先策略 v4，监测格式 v10 兼容扩展：v14 新鲜趋势支持的低效直接回收共享组比较；返回事件 v1。
+// Vertex Buffer 优先策略 v4，监测格式 v10 兼容扩展：v20 可选成本约束的新组阶段准入；保留v19尾段/v18库存/v17 critical。
 // 默认 observe：记录建议，永远返回 false；执行模式为 delete。
 // 不配置 Vertex 更新/删除 Cron；不要叠加规则 fitTime。
 (maindata, torrent) => {
@@ -46,16 +46,76 @@
                 triggerGiB: state.latest.triggerGiB, recoverGiB: state.latest.recoverGiB,
                 targetGiB: state.latest.targetGiB, emergencyReclaim: state.latest.emergencyReclaim,
                 precriticalReclaim: state.latest.precriticalReclaim, precriticalHold: state.latest.precriticalHold,
-                reclaimPlanning: state.latest.reclaimPlanning, criticalLargeReclaim: state.latest.criticalLargeReclaim,
+                reclaimPlanning: state.latest.reclaimPlanning,
+                ...(state.latest.groupStartAdmission ? { groupStartAdmission: state.latest.groupStartAdmission } : {}),
+                criticalLargeReclaim: state.latest.criticalLargeReclaim,
                 recoveryLargeReclaim: state.latest.recoveryLargeReclaim,
+                ...(state.latest.recoveryTailReclaim ? { recoveryTailReclaim: state.latest.recoveryTailReclaim } : {}),
                 recoveryGroupFallback: state.latest.recoveryGroupFallback,
+                criticalCapacityReclaim: state.latest.criticalCapacityReclaim,
+                criticalDownloadedReclaim: state.latest.criticalDownloadedReclaim,
+                inventoryRetirement: state.latest.inventoryRetirement,
                 executionGuard: state.lastReturnGuard,
                 candidate: state.decision.find(x => x.hash === torrent.hash)
             }));
         } catch (_) { /* 观测日志故障不改变已通过保护检查的返回结果。 */ }
     }
 
-    // 仅对计划返回 true 的任务做 O(maxDelete) 复核；不查询 qB、不扫描全任务、不写逐种拒绝日志。
+    // V22_ACTIVITY_HELPERS_START：稀疏保守分桶，只记录实际计数增量；不按瞬时速度反推历史。
+    function inventoryActivityWindow(record, at, uploaded, downloaded, span, maxSpan, recentSeconds, connected, sameStamp) {
+        let window = record.activityWindow;
+        if (!window || window.version !== 1 || window.at !== record.at ||
+            window.uploadedCounter !== record.uploaded || window.downloadedCounter !== record.downloaded || (!connected && !sameStamp)) {
+            window = { version: 1, at, since: connected || sameStamp ? record.at - record.quietSeconds : at,
+                long: [], recent: [] };
+        }
+        const add = (buckets, seconds, retain) => {
+            // 完整计入跨边界增量并延迟到桶尾过期；宁可多计旧流量，不对边界插值少计。
+            while (buckets.length && buckets[0][0] <= at - retain) buckets.shift();
+            const up = connected || sameStamp ? uploaded - record.uploaded : 0;
+            const down = connected || sameStamp ? downloaded - record.downloaded : 0;
+            if (up > 0 || down > 0) {
+                const end = (Math.floor(at / seconds) + 1) * seconds;
+                let bucket = buckets[buckets.length - 1];
+                if (!bucket || bucket[0] !== end) { bucket = [end, 0, 0]; buckets.push(bucket); }
+                bucket[1] += up; bucket[2] += down;
+            }
+        };
+        add(window.long, 3600, maxSpan);
+        add(window.recent, 300, 3600);
+        const sum = (buckets, seconds) => {
+            let up = 0, down = 0;
+            for (const bucket of buckets) if (bucket[0] > at - seconds) { up += bucket[1]; down += bucket[2]; }
+            return [up, down];
+        };
+        const long = sum(window.long, span), recent = sum(window.recent, recentSeconds);
+        window.at = at; window.uploadedCounter = uploaded; window.downloadedCounter = downloaded;
+        record.activityWindow = window;
+        return { schema: 'bounded-transfer-v1', at, coverageSeconds: Math.max(0, at - window.since),
+            windowSeconds: span, recentSeconds, uploadedBytes: long[0], downloadedBytes: long[1],
+            recentUploadedBytes: recent[0], recentDownloadedBytes: recent[1],
+            uploadedCounter: uploaded, downloadedCounter: downloaded };
+    }
+    function inventoryActivityAllowed(evidence, uploaded, downloaded, uploadSpeed, downloadSpeed, policy) {
+        if (!evidence || evidence.schema !== 'bounded-transfer-v1' ||
+            ![evidence.coverageSeconds, evidence.windowSeconds, evidence.recentSeconds,
+                evidence.uploadedBytes, evidence.downloadedBytes, evidence.recentUploadedBytes, evidence.recentDownloadedBytes,
+                evidence.uploadedCounter, evidence.downloadedCounter, uploaded, downloaded, uploadSpeed, downloadSpeed]
+                .every(x => Number.isFinite(x) && x >= 0) || evidence.windowSeconds <= 0 || evidence.recentSeconds <= 0 ||
+            evidence.coverageSeconds < Math.max(evidence.windowSeconds, evidence.recentSeconds) ||
+            uploaded < evidence.uploadedCounter || downloaded < evidence.downloadedCounter)
+            return false;
+        // 缓存增量保守计入长/短两个窗口；不因时间经过而给缓存候选退还任何额度。
+        const up = uploaded - evidence.uploadedCounter, down = downloaded - evidence.downloadedCounter;
+        return evidence.uploadedBytes + up <= policy.maxUploadMiBPerDay * 1048576 * evidence.windowSeconds / 86400 &&
+            evidence.downloadedBytes + down <= policy.maxDownloadMiBPerDay * 1048576 * evidence.windowSeconds / 86400 &&
+            evidence.recentUploadedBytes + up <= policy.maxRecentUploadMiB * 1048576 &&
+            evidence.recentDownloadedBytes + down <= policy.maxRecentDownloadMiB * 1048576 &&
+            uploadSpeed <= policy.maxUploadKiB * 1024 && downloadSpeed <= policy.maxDownloadKiB * 1024;
+    }
+    // V22_ACTIVITY_HELPERS_END
+
+    // 仅对计划返回 true 的任务复核；库存低频发放额外 O(n) 检查数量/保留同伴，不查询 qB、不写逐种拒绝日志。
     function returnAllowed(allowed, valid = true) {
         if (MODE !== 'delete' || !valid || !allowed.has(torrent.hash)) return false;
         const guard = state.guardConfig;
@@ -77,7 +137,7 @@
             else if (age === null || age < 0 || runtime.lastMaindataSuccessTime <= 0) blocked = 'invalid-snapshot-time';
             else if (age > guard.maxSnapshotAgeSeconds) {
                 // 陈旧 critical 只允许仍满足普通资格的完成目标，绝不延长紧急软保护绕过。
-                degraded = critical && age <= guard.criticalMaxSnapshotAgeSeconds && candidate.complete === true &&
+                degraded = !candidate.criticalDownloadedGuard && critical && age <= guard.criticalMaxSnapshotAgeSeconds && candidate.complete === true &&
                     candidate.emergency && candidate.emergency.softReasons.length === 0;
                 if (!degraded) blocked = 'snapshot-too-old';
             }
@@ -100,6 +160,84 @@
                         (globalUp > 0 && speed / globalUp >= guard.activeUploadShare))))
                     blocked = candidate.criticalLargeGuard ? 'critical-upload-recovered' : 'recovery-upload-recovered';
                 else if (torrent.completed !== identity.completed || torrent.progress !== 1) blocked = 'target-changed';
+            }
+            // v19 仅原普通资格的完成直接目标；缓存返回不能跨水位/计数/共享变化使用尾段重排。
+            const tailGuard = candidate && candidate.recoveryTailGuard;
+            if (!blocked && tailGuard) {
+                if (age > guard.maxSnapshotAgeSeconds || !Number.isFinite(maindata.freeSpaceOnDisk) ||
+                    maindata.freeSpaceOnDisk !== tailGuard.freeBytes ||
+                    maindata.freeSpaceOnDisk >= tailGuard.recoverBytes)
+                    blocked = 'recovery-tail-resource-changed';
+                else if (torrent.progress !== 1 || torrent.completed !== identity.completed ||
+                    torrent.completedTime !== identity.completedTime || torrent.uploaded !== identity.uploaded ||
+                    torrent.downloaded !== identity.downloaded || !Number.isFinite(torrent.uploadSpeed) || torrent.uploadSpeed < 0 ||
+                    !Number.isFinite(torrent.downloadSpeed) || torrent.downloadSpeed < 0 ||
+                    !Number.isFinite(maindata.uploadSpeed) || maindata.uploadSpeed < 0 ||
+                    !Number.isFinite(maindata.downloadSpeed) || maindata.downloadSpeed < 0)
+                    blocked = 'recovery-tail-evidence-changed';
+                else {
+                    const peers = maindata.torrents.filter(t => t && t.name === identity.name &&
+                        t.size === identity.size && t.savePath === identity.savePath);
+                    if (peers.length !== 1 || peers[0].hash !== torrent.hash) blocked = 'recovery-tail-sharing-changed';
+                }
+            }
+            // v17 仅实时 critical：不能借用旧完成档的陈旧许可，也不能把新增共享同伴当直接释放。
+            const downloadedGuard = candidate && candidate.criticalDownloadedGuard;
+            if (!blocked && downloadedGuard) {
+                const recentUp = Math.max(torrent.uploadSpeed, downloadedGuard.uploadBps);
+                const uploadRank = recentUp < guard.activeUploadBytes ? 0 :
+                    recentUp >= guard.activeCapacityBytes || (maindata.uploadSpeed > 0 &&
+                        recentUp / maindata.uploadSpeed >= guard.activeUploadShare) ? 2 : 1;
+                if (age > guard.maxSnapshotAgeSeconds || !Number.isFinite(maindata.freeSpaceOnDisk) ||
+                    maindata.freeSpaceOnDisk < 0 || maindata.freeSpaceOnDisk >= downloadedGuard.criticalBytes)
+                    blocked = 'critical-downloaded-resource-recovered';
+                else if (!Number.isFinite(torrent.completed) || torrent.completed <= 0 || torrent.completed > torrent.size ||
+                    torrent.completed !== identity.completed || torrent.completedTime !== identity.completedTime ||
+                    torrent.uploaded !== identity.uploaded || torrent.downloaded !== identity.downloaded ||
+                    !Number.isFinite(torrent.uploadSpeed) || torrent.uploadSpeed < 0 ||
+                    !Number.isFinite(torrent.downloadSpeed) || torrent.downloadSpeed < 0 ||
+                    !Number.isFinite(maindata.uploadSpeed) || maindata.uploadSpeed < 0 ||
+                    !Number.isFinite(maindata.downloadSpeed) || maindata.downloadSpeed < 0)
+                    blocked = 'critical-downloaded-evidence-changed';
+                else if (uploadRank > downloadedGuard.uploadRank ||
+                    torrent.uploadSpeed > Math.max(downloadedGuard.uploadBps, guard.activeUploadBytes))
+                    blocked = 'critical-downloaded-upload-recovered';
+                else {
+                    const peers = maindata.torrents.filter(t => t && t.name === identity.name &&
+                        t.size === identity.size && t.savePath === identity.savePath);
+                    const hashes = new Set(peers.map(t => t.hash));
+                    if (!downloadedGuard.members || typeof identity.name !== 'string' || !identity.name ||
+                        typeof identity.savePath !== 'string' || !identity.savePath || peers.length !== hashes.size ||
+                        hashes.size !== downloadedGuard.members.size || [...hashes].some(h => !downloadedGuard.members.has(h)))
+                        blocked = 'critical-downloaded-sharing-changed';
+                }
+            }
+            // v16 升级不能使用陈旧 critical 的降级许可；重新核对低上传证据、存储与当前余量。
+            const capacityGuard = candidate && candidate.criticalCapacityGuard;
+            if (!blocked && capacityGuard) {
+                const peers = maindata.torrents.filter(t => t && t.name === identity.name &&
+                    t.size === identity.size && t.savePath === identity.savePath);
+                if (age > guard.maxSnapshotAgeSeconds || !Number.isFinite(maindata.freeSpaceOnDisk) ||
+                    maindata.freeSpaceOnDisk < 0 || maindata.freeSpaceOnDisk >= capacityGuard.criticalBytes)
+                    blocked = 'critical-capacity-resource-recovered';
+                else if (typeof identity.name !== 'string' || !identity.name ||
+                    typeof identity.savePath !== 'string' || !identity.savePath || peers.length !== 1 ||
+                    peers[0].hash !== torrent.hash) blocked = 'critical-capacity-sharing-changed';
+                else if (!capacityGuard.stats.capacityWasLow ||
+                    capacityGuard.stats.capacityLowSeconds < capacityGuard.requiredSeconds ||
+                    torrent.uploaded !== identity.uploaded || torrent.downloaded !== identity.downloaded ||
+                    !Number.isFinite(torrent.completed) || torrent.completed <= 0 || torrent.completed > torrent.size ||
+                    torrent.completed !== identity.completed || torrent.completedTime !== identity.completedTime ||
+                    !Number.isFinite(maindata.uploadSpeed) || maindata.uploadSpeed < 0 ||
+                    !Number.isFinite(maindata.downloadSpeed) || maindata.downloadSpeed < 0 ||
+                    !Number.isFinite(torrent.uploadSpeed) || torrent.uploadSpeed < 0 ||
+                    torrent.uploadSpeed > capacityGuard.maxUploadBps ||
+                    !Number.isFinite(torrent.downloadSpeed) || torrent.downloadSpeed < 0 ||
+                    (!candidate.complete && capacityGuard.remainingBytes <= capacityGuard.finishBytes &&
+                        torrent.downloadSpeed > 0 && capacityGuard.remainingBytes / torrent.downloadSpeed <= capacityGuard.finishSeconds))
+                    blocked = 'critical-capacity-evidence-changed';
+                else if ([...state.pendingSpace].some(([hash, p]) => p.batch !== batch &&
+                    at - p.at < guard.pendingSeconds)) blocked = 'critical-capacity-pending';
             }
             if (!blocked && candidate.reason === 'stalled-zero-progress') {
                 if (!['stalledDL', 'downloading', 'forcedDL'].includes(torrent.state) || torrent.progress !== 0 ||
@@ -170,6 +308,68 @@
                 if (totalUpload >= groupGuard.maxUploadBps) blocked = blocked || 'group-upload-recovered';
                 if (at > groupGuard.expiresAt) blocked = blocked || 'group-plan-expired';
             }
+            // 库存路径独立预算/长静默证据；缓存返回仍复核目标、保留同伴、数量与资源。
+            const inventory = candidate && candidate.inventoryGuard;
+            const inventoryIssued = Boolean(allowed.inventoryIssued && allowed.inventoryIssued.has(torrent.hash));
+            if (!blocked && inventory) {
+                const store = inventory.store, cfg = inventory.config;
+                const minimumSeed = inventory.minSeedSeconds;
+                const lowActivity = cfg.lowActivity.enabled;
+                const trafficOK = lowActivity ? inventoryActivityAllowed(inventory.activityEvidence,
+                    torrent.uploaded, torrent.downloaded, torrent.uploadSpeed, torrent.downloadSpeed, cfg.lowActivity) :
+                    torrent.uploadSpeed === 0 && torrent.downloadSpeed === 0 &&
+                        torrent.uploaded === identity.uploaded && torrent.downloaded === identity.downloaded;
+                const seedTime = torrent.originProp && torrent.originProp.seeding_time;
+                const reportedSeedOK = seedTime === undefined ? inventory.record.seedSeconds >= minimumSeed :
+                    Number.isFinite(seedTime) && seedTime >= minimumSeed &&
+                    (!Number.isFinite(inventory.record.reportedSeed) || seedTime >= inventory.record.reportedSeed);
+                if (!root.inventoryV1 || root.inventoryV1.get(key + ':' + MODE) !== store || store.signature !== inventory.signature ||
+                    store.tasks.get(torrent.hash) !== inventory.record || !inventory.record.fresh ||
+                    (!lowActivity && inventory.record.quietSeconds < inventory.requiredQuietSeconds) || !trafficOK || !reportedSeedOK ||
+                    torrent.progress !== 1 || torrent.completed !== identity.completed || torrent.completedTime !== identity.completedTime ||
+                    !Number.isFinite(torrent.completedTime) || at - torrent.completedTime < minimumSeed ||
+                    !['uploading', 'stalledUP', 'forcedUP'].includes(torrent.state))
+                    blocked = 'inventory-evidence-changed';
+                if (!blocked && (state.latest.spacePressure || state.latest.ioPressure ||
+                    (!cfg.oldSeedMode && state.latest.bandwidthPressure) ||
+                    state.activeGroup || state.pendingSpace.size || !Number.isFinite(maindata.freeSpaceOnDisk) ||
+                    maindata.freeSpaceOnDisk < inventory.freeFloorBytes ||
+                    !Number.isFinite(maindata.downloadSpeed) || maindata.downloadSpeed < 0 ||
+                    (cfg.oldSeedMode && (!Number.isFinite(maindata.uploadSpeed) || maindata.uploadSpeed < 0)) ||
+                    (!cfg.oldSeedMode && maindata.downloadSpeed >= inventory.maxDownloadBps) ||
+                    !Number.isFinite(maindata.queuedIO) || maindata.queuedIO < 0 || maindata.queuedIO >= state.latest.ioThresholds.queuedIO ||
+                    !Number.isFinite(maindata.readCacheOverload) || maindata.readCacheOverload < 0 ||
+                    !Number.isFinite(maindata.writeCacheOverload) || maindata.writeCacheOverload < 0 ||
+                    Math.max(maindata.readCacheOverload, maindata.writeCacheOverload) >= state.latest.ioThresholds.overloadPercent))
+                    blocked = 'inventory-resource-priority';
+                if (!blocked) {
+                    const hashes = new Set(); let count = 0;
+                    for (const t of maindata.torrents) {
+                        if (!t || typeof t.hash !== 'string' || !t.hash || hashes.has(t.hash) || t.progress !== 1) continue;
+                        hashes.add(t.hash);
+                        const category = typeof t.category === 'string' ? t.category.toLowerCase() : '';
+                        let host = typeof t.tracker === 'string' ? t.tracker.toLowerCase() : '';
+                        if (host.includes('://')) { try { host = new URL(host).hostname; } catch (_) { host = ''; } }
+                        if (!inventory.excludes.some(x => category.includes(x)) &&
+                            !inventory.excludedTrackers.some(x => host === x || host.endsWith('.' + x))) count++;
+                    }
+                    if (!store.active || count <= cfg.resumeCompleted) blocked = 'inventory-count-recovered';
+                    const peer = inventory.companion && maindata.torrents.find(t => t && t.hash === inventory.companion.hash);
+                    if (!blocked && inventory.companion && (!peer || peer.hash === torrent.hash ||
+                        peer.addedTime !== inventory.companion.addedTime || peer.name !== torrent.name ||
+                        peer.size !== torrent.size || peer.savePath !== torrent.savePath || peer.progress !== 1 ||
+                        !['uploading', 'stalledUP', 'forcedUP'].includes(peer.state))) blocked = 'inventory-companion-changed';
+                    if (!blocked && cfg.oldSeedMode && !inventory.companion) {
+                        const peers = maindata.torrents.filter(t => t && t.name === torrent.name &&
+                            t.size === torrent.size && t.savePath === torrent.savePath);
+                        if (typeof torrent.savePath !== 'string' || !torrent.savePath ||
+                            peers.length !== 1 || peers[0].hash !== torrent.hash) blocked = 'inventory-unique-storage-changed';
+                    }
+                    if (!blocked && !inventoryIssued && (at < store.lastIssuedAt || at - store.lastIssuedAt < cfg.intervalSeconds ||
+                        store.issuedAt.filter(t => at - t < 86400).length >= cfg.maxPerDay || store.pending.size))
+                        blocked = 'inventory-budget-or-pending';
+                }
+            }
             // 保留有限的待确认发放记录；消失确认由后续快照完成，超时允许重试，不冒充删除成功。
             if (!blocked && space) for (const [hash, pending] of state.pendingSpace) {
                 if (at - pending.at >= guard.pendingSeconds) { state.pendingSpace.delete(hash); continue; }
@@ -196,6 +396,28 @@
                 if (groupGuard) {
                     state.activeGroup = groupGuard.plan;
                     state.window.groupPlanReturns++;
+                }
+                if (tailGuard && !allowed.tailIssued) {
+                    allowed.tailIssued = true;
+                    state.window.recoveryTailReturns++;
+                }
+                if (downloadedGuard && !allowed.downloadedIssued) {
+                    allowed.downloadedIssued = true;
+                    state.window.criticalDownloadedReturns++;
+                }
+                if (capacityGuard && !allowed.capacityIssued) {
+                    allowed.capacityIssued = true;
+                    state.window.criticalCapacityReturns++;
+                }
+                // 库存预算按唯一 true 发放计，不冒充成功；不延长普通空间路径的冷却。
+                if (inventory && !inventoryIssued) {
+                    if (!allowed.inventoryIssued) allowed.inventoryIssued = new Set();
+                    allowed.inventoryIssued.add(torrent.hash);
+                    inventory.store.lastIssuedAt = at;
+                    inventory.store.issuedAt = inventory.store.issuedAt.filter(t => at - t < 86400);
+                    inventory.store.issuedAt.push(at);
+                    inventory.store.pending.set(torrent.hash, at);
+                    state.window.inventoryReturns++;
                 }
                 // 仅实际通过复核才消耗冷却；构建候选或拒绝不等于发出删除。
                 state.issuedGeneration = state.generation;
@@ -252,13 +474,31 @@
         // 仅延长回收排序；离开 critical 后照常执行普通年龄/上传保护，不延长紧急权限。
         emergencyReclaim: { enabled: true, retainUntilRecovered: true },
         criticalLargeReclaim: { enabled: false }, // 仅实时 critical 合并无显著上传的冷/安静完成档。
+        // v17 显式开启：实时 critical 中完成/未完成统一比较近期上传档，档内优先已下载直接回收量。
+        criticalDownloadedReclaim: { enabled: false },
+        // v16 默认关闭；仅实时 critical、已验证净消耗与同档回收不足、接近安全底线时升级已有合格直接目标。
+        criticalCapacityReclaim: { enabled: false, minCriticalSeconds: 60, maxTimeToFloorSeconds: 180,
+            safetyFloorGiB: 3, lowUploadSeconds: 120, maxRecentUploadKiB: 128,
+            maxEvidenceGapSeconds: 60, minReclaimGiB: 1, minImprovementFactor: 2 },
         recoveryLargeReclaim: { enabled: false, minTargetGiB: 4, minPressureSeconds: 120 },
+        // v19 默认关闭：持续普通压力的小缺口按有界净消耗/动作底量比较完成直接目标，不改变组启停。
+        recoveryTailReclaim: { enabled: false, minUsefulGiB: 1, maxTargetGiB: 4,
+            maxOvershootGiB: 2, minImprovementFactor: 2 },
         recoveryGroupFallback: { enabled: false, allowInsufficientDirect: false }, // v14 单独开启：直接回收不足一个删除节奏的净消耗时比较安全冷组。
         // 新鲜区间计数取代低回报判断的 EMA；仅已确认低回报任务改用绝对上传保护，其他路径不变。
         lowReturnEvidence: { enabled: false, maxEvidenceGapSeconds: 60, materialUploadMiB: 8 },
         smallDeficitPlanning: { enabled: false }, // 小缺口仍比较直接回收成本，不开启新组计划。
         stalledCleanup: { enabled: false, minAgeSeconds: 86400, minObservedSeconds: 21600,
             maxEvidenceGapSeconds: 90, maxResumeGapSeconds: 900 },
+        // v15 默认关闭；启用 profile 的两个主要可调项：300颗进入、最低做种15小时。
+        inventoryRetirement: { enabled: false, maxCompleted: 300, resumeCompleted: 280,
+            minSeedSeconds: 15 * 3600, coldSeconds: 24 * 3600,
+            ratioBonusSeconds: 4 * 3600, maxRatioBonusSeconds: 12 * 3600,
+            intervalSeconds: 1800, maxPerDay: 24, maxEvidenceGapSeconds: 90, sharedOnly: true,
+            oldSeedMode: false, oldSeedSeconds: 48 * 3600,
+            lowActivity: { enabled: false, maxUploadMiBPerDay: 10240, maxDownloadMiBPerDay: 160,
+                recentSeconds: 3600, maxRecentUploadMiB: 640, maxRecentDownloadMiB: 10,
+                maxUploadKiB: 128, maxDownloadKiB: 4 } },
         sharedDataReclaim: { enabled: true }, // 复用 Vertex 同名/大小/路径判定；不删除整组，不查询文件。
         // 新行为默认关闭，BHS 单机部署显式启用；旧 profile 的其他阈值保持不变。
         executionGuard: { enabled: false, maxSnapshotAgeSeconds: 20, criticalMaxSnapshotAgeSeconds: 60, pendingSeconds: 60 },
@@ -269,6 +509,8 @@
         reclaimPlanning: { enabled: false, minTargetGiB: 4, actionCostMiB: 32,
             overshootCostMiBPerGiB: 2, minImprovementFraction: 0.20 },
         sharedGroupReclaim: { enabled: false, maxMembers: 3, maxPlanSeconds: 120, safetyHeadroomGiB: 3 },
+        groupPhaseGuard: { enabled: false }, // 旧阶段原型保持关闭；不作为v20新组准入的替代开关。
+        groupStartAdmission: { enabled: false, minDirectImprovementFactor: 2 }, // v20 阶段+机会成本+有效量的保守新组准入。
         watch: { limitPerState: 3 }, // 下载中/已完成分别保留排名靠后的任务；不是删除指令。
         blackCar: {
             enabled: true,
@@ -358,11 +600,13 @@
         state = {
             build: BUILD, mode: MODE, signature, loggingEnabled: config.logging.enabled, stats: new Map(), batches: new Map(),
             snapshot: null, generation: 0, sampleTime: null, lastFreshAt: now,
+            categoryFacts: new Map(), trackerFacts: new Map(), storageIdentities: new Map(),
             runtimeId: [BUILD, maindata.clientId, maindata.ruleId, now, batch].join(':'),
             guardConfig: { ...config.executionGuard, activeUploadBytes: config.benefit.activeUploadMiB * MiB,
                 activeCapacityBytes: config.uploadMbps * 1000000 / 8 * config.benefit.activeCapacityFraction,
                 activeUploadShare: config.benefit.activeUploadShare }, pendingSpace: new Map(),
-            spaceTrend: null, precriticalHoldState: null, activeGroup: null,
+            spaceTrend: null, precriticalHoldState: null, activeGroup: null, criticalCapacitySeconds: 0,
+            capacityWasCriticalFresh: false,
             logExampleLimit: config.logging.maxCandidates,
             callTiming: { from: now, clock: highClock ? 'hrtime' : perfClock ? 'performance' : 'date',
                 calls: 0, totalMs: 0, maxMs: 0, cacheCalls: 0, evaluationCalls: 0, reusedCalls: 0, rejectedCalls: 0, trueReturns: 0,
@@ -392,11 +636,20 @@
         precriticalHeldEvaluations: 0, precriticalHoldExits: {}, planningChangedEvaluations: 0,
         groupPlanEvaluations: 0, groupPlanReturns: 0, groupPlanCompletions: 0, groupPlanCancellations: {},
         groupCancellationExamples: [], criticalLargeEvaluations: 0, criticalLargeChangedEvaluations: 0,
+        ...(config.recoveryTailReclaim && config.recoveryTailReclaim.enabled ?
+            { recoveryTailEvaluations: 0, recoveryTailSelections: 0, recoveryTailReturns: 0 } : {}),
+        criticalCapacityEvaluations: 0, criticalCapacitySelections: 0, criticalCapacityReturns: 0,
+        ...(config.criticalDownloadedReclaim && config.criticalDownloadedReclaim.enabled ?
+            { criticalDownloadedEvaluations: 0, criticalDownloadedSelections: 0, criticalDownloadedReturns: 0 } : {}),
+        groupPhaseDeferredEvaluations: 0, groupPhaseDeferredGroups: 0,
+        ...(config.groupStartAdmission && config.groupStartAdmission.enabled ?
+            { groupStartCheckedEvaluations: 0, groupStartDeferredGroups: 0, groupStartChangedEvaluations: 0 } : {}),
         stalledQualifiedOccurrences: 0, stalledEligibleOccurrences: 0, smallDeficitPlanningEvaluations: 0,
         recoveryLargeEvaluations: 0, recoveryLargeChangedEvaluations: 0,
         recoveryGroupFallbackEvaluations: 0, recoveryGroupFallbackSelections: 0,
         recoveryInsufficientDirectEvaluations: 0, recoveryInsufficientDirectSelections: 0,
         lowReturnRecentQualifiedOccurrences: 0, lowReturnLegacyProtectionBypassed: 0, lowReturnMaterialUploadProtected: 0,
+        inventoryQualifiedOccurrences: 0, inventoryEligibleOccurrences: 0, inventorySelections: 0, inventoryReturns: 0,
         sharedDataKnownOccurrences: 0, sharedDataTaskOccurrences: 0, torrentOnlyCandidateOccurrences: 0,
         spacePressureEvaluations: 0, ioHighEvaluations: 0, ioPressureEvaluations: 0,
         ioUnknownEvaluations: 0, staleBatches: 0, stateLimitBatches: 0, errorBatches: 0,
@@ -440,6 +693,30 @@
         emitLog(payload);
     };
 
+    // 仅有界低频观测；不进入库存 signature，不改变已有证据/预算兼容性。
+    const inventoryDiagnostics = store => store.diagnostics || (store.diagnostics = {
+        since: now, globalResetEvents: 0, globalResetReasons: {}, taskQuietResetReasons: {},
+        newRecords: 0, lastResetAt: null, lastResetReason: null, lastResetTasks: 0 });
+    const recordInventoryReset = (store, reason) => {
+        const d = inventoryDiagnostics(store);
+        if (store.tasks.size || store.lastEvaluationAt !== null && store.lastEvaluationAt !== undefined) {
+            d.globalResetEvents++;
+            d.globalResetReasons[reason] = (d.globalResetReasons[reason] ?? 0) + 1;
+            d.lastResetAt = now; d.lastResetReason = reason; d.lastResetTasks = store.tasks.size;
+        }
+        store.lastProgress = null;
+    };
+    const recordInventoryTaskReset = (store, reason, record) => {
+        if (!record || !(record.quietSeconds > 0)) return;
+        const d = inventoryDiagnostics(store);
+        d.taskQuietResetReasons[reason] = (d.taskQuietResetReasons[reason] ?? 0) + 1;
+    };
+    // 异常/陈旧批次只重置库存证据，不清空已发放预算；与原资源回收状态分离。
+    const invalidateInventory = reason => {
+        const store = config.inventoryRetirement && config.inventoryRetirement.enabled && root.inventoryV1 && root.inventoryV1.get(key + ':' + MODE);
+        if (store) { recordInventoryReset(store, reason); store.tasks.clear(); store.active = false;
+            store.lastEvaluationAt = null; store.lastCounts = null; store.lastStock = null; }
+    };
     try {
         const numeric = [
             config.uploadMbps, config.downloadMbps, config.maxDelete, config.disk.lowGiB,
@@ -457,7 +734,12 @@
             ...Object.entries(config.sharedGroupReclaim).filter(([k]) => k !== 'enabled').map(([, v]) => v),
             ...Object.entries(config.stalledCleanup).filter(([k]) => k !== 'enabled').map(([, v]) => v),
             ...Object.entries(config.recoveryLargeReclaim).filter(([k]) => k !== 'enabled').map(([, v]) => v),
+            ...Object.entries(config.recoveryTailReclaim).filter(([k]) => k !== 'enabled').map(([, v]) => v),
+            ...Object.entries(config.groupStartAdmission).filter(([k]) => k !== 'enabled').map(([, v]) => v),
+            ...Object.entries(config.criticalCapacityReclaim).filter(([k]) => k !== 'enabled').map(([, v]) => v),
             ...Object.entries(config.lowReturnEvidence).filter(([k]) => k !== 'enabled').map(([, v]) => v),
+            ...Object.entries(config.inventoryRetirement).filter(([k]) => !['enabled', 'sharedOnly', 'oldSeedMode', 'lowActivity'].includes(k)).map(([, v]) => v),
+            ...Object.entries(config.inventoryRetirement.lowActivity).filter(([k]) => k !== 'enabled').map(([, v]) => v),
             config.io.hddQueueOnlyThreshold, config.io.hddQueueOnlySeconds, config.io.maxEvidenceGapSeconds,
             config.io.overloadPercent, config.maxTrackedTorrents,
             ...Object.entries(config.blackCar).filter(([k]) => !['enabled', 'allowUnknownCompetition', 'baseRatios'].includes(k)).map(([, v]) => v),
@@ -479,20 +761,68 @@
                 config.emergencyReclaim.enabled, config.emergencyReclaim.retainUntilRecovered,
                 config.sharedDataReclaim.enabled, config.executionGuard.enabled, config.precriticalReclaim.enabled,
                 config.precriticalHold.enabled, config.reclaimPlanning.enabled, config.sharedGroupReclaim.enabled,
-                config.criticalLargeReclaim.enabled, config.smallDeficitPlanning.enabled, config.stalledCleanup.enabled,
-                config.recoveryLargeReclaim.enabled, config.recoveryGroupFallback.enabled,
+                config.groupPhaseGuard.enabled, config.groupStartAdmission.enabled,
+                config.criticalLargeReclaim.enabled, config.criticalCapacityReclaim.enabled, config.criticalDownloadedReclaim.enabled,
+                config.smallDeficitPlanning.enabled, config.stalledCleanup.enabled,
+                config.recoveryLargeReclaim.enabled, config.recoveryTailReclaim.enabled, config.recoveryGroupFallback.enabled,
                 config.recoveryGroupFallback.allowInsufficientDirect,
-                config.lowReturnEvidence.enabled].every(x => typeof x === 'boolean') ||
+                config.lowReturnEvidence.enabled, config.inventoryRetirement.enabled,
+                config.inventoryRetirement.sharedOnly, config.inventoryRetirement.oldSeedMode,
+                config.inventoryRetirement.lowActivity.enabled].every(x => typeof x === 'boolean') ||
+            (config.inventoryRetirement.enabled && config.inventoryRetirement.lowActivity.enabled && !config.inventoryRetirement.oldSeedMode) ||
+            Object.keys(config.inventoryRetirement.lowActivity).sort().join(',') !==
+                'enabled,maxDownloadKiB,maxDownloadMiBPerDay,maxRecentDownloadMiB,maxRecentUploadMiB,maxUploadKiB,maxUploadMiBPerDay,recentSeconds' ||
+            config.inventoryRetirement.lowActivity.maxUploadMiBPerDay > 16384 || config.inventoryRetirement.lowActivity.maxDownloadMiBPerDay > 1024 ||
+            config.inventoryRetirement.lowActivity.maxRecentUploadMiB > 1024 || config.inventoryRetirement.lowActivity.maxRecentDownloadMiB > 64 ||
+            config.inventoryRetirement.lowActivity.maxUploadKiB > 1024 || config.inventoryRetirement.lowActivity.maxDownloadKiB > 128 ||
+            config.inventoryRetirement.lowActivity.recentSeconds < 300 || config.inventoryRetirement.lowActivity.recentSeconds > 3600 ||
+            (config.inventoryRetirement.enabled && (!config.executionGuard.enabled || !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
+            !Number.isInteger(config.inventoryRetirement.maxCompleted) || config.inventoryRetirement.maxCompleted < 1 ||
+            !Number.isInteger(config.inventoryRetirement.resumeCompleted) ||
+            config.inventoryRetirement.resumeCompleted >= config.inventoryRetirement.maxCompleted ||
+            config.inventoryRetirement.minSeedSeconds <= 0 || config.inventoryRetirement.coldSeconds <= 0 ||
+            config.inventoryRetirement.oldSeedSeconds <= 0 || config.inventoryRetirement.oldSeedSeconds > 30 * 86400 ||
+            config.inventoryRetirement.coldSeconds + config.inventoryRetirement.maxRatioBonusSeconds > 7 * 86400 ||
+            config.inventoryRetirement.intervalSeconds <= 0 || !Number.isInteger(config.inventoryRetirement.maxPerDay) ||
+            config.inventoryRetirement.maxPerDay < 1 || config.inventoryRetirement.maxPerDay > 256 ||
+            config.inventoryRetirement.maxEvidenceGapSeconds <= 0 || config.inventoryRetirement.maxEvidenceGapSeconds > 300 ||
             (config.recoveryGroupFallback.enabled && (!config.recoveryLargeReclaim.enabled ||
                 !config.reclaimPlanning.enabled || !config.sharedGroupReclaim.enabled || !config.executionGuard.enabled)) ||
             (config.recoveryGroupFallback.enabled && config.recoveryGroupFallback.allowInsufficientDirect &&
                 !config.precriticalReclaim.enabled) ||
             (config.recoveryLargeReclaim.enabled && (!config.emergencyReclaim.enabled || !config.executionGuard.enabled)) ||
             config.recoveryLargeReclaim.minTargetGiB < 1 || config.recoveryLargeReclaim.minPressureSeconds < 60 ||
+            (config.recoveryTailReclaim.enabled && (!config.recoveryLargeReclaim.enabled || !config.precriticalReclaim.enabled ||
+                !config.reclaimPlanning.enabled || !config.smallDeficitPlanning.enabled || !config.sharedDataReclaim.enabled ||
+                !config.executionGuard.enabled || config.maxDelete !== 1 ||
+                config.recoveryTailReclaim.maxTargetGiB > config.recoveryLargeReclaim.minTargetGiB)) ||
+            config.recoveryTailReclaim.minUsefulGiB <= 0 ||
+            config.recoveryTailReclaim.minUsefulGiB > config.recoveryTailReclaim.maxTargetGiB ||
+            config.recoveryTailReclaim.maxTargetGiB > 4 || config.recoveryTailReclaim.maxOvershootGiB > 2 ||
+            config.recoveryTailReclaim.minImprovementFactor < 2 || config.recoveryTailReclaim.minImprovementFactor > 16 ||
             (config.lowReturnEvidence.enabled && !config.executionGuard.enabled) ||
             config.lowReturnEvidence.maxEvidenceGapSeconds <= 0 || config.lowReturnEvidence.maxEvidenceGapSeconds > 60 ||
             config.lowReturnEvidence.materialUploadMiB < config.benefit.activeUploadMiB ||
             config.lowReturnEvidence.materialUploadMiB > 100 ||
+            (config.criticalDownloadedReclaim.enabled && (!config.emergencyReclaim.enabled ||
+                !config.executionGuard.enabled || !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
+            (config.criticalCapacityReclaim.enabled && (!config.emergencyReclaim.enabled ||
+                !config.criticalLargeReclaim.enabled || !config.precriticalReclaim.enabled ||
+                !config.executionGuard.enabled || !config.lowReturnEvidence.enabled ||
+                !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
+            config.criticalCapacityReclaim.minCriticalSeconds < 40 ||
+            config.criticalCapacityReclaim.maxTimeToFloorSeconds < 60 ||
+            config.criticalCapacityReclaim.maxTimeToFloorSeconds > 300 ||
+            config.criticalCapacityReclaim.safetyFloorGiB <= 0 ||
+            (config.criticalCapacityReclaim.enabled && config.criticalCapacityReclaim.safetyFloorGiB >= config.disk.criticalGiB) ||
+            config.criticalCapacityReclaim.lowUploadSeconds < 120 ||
+            config.criticalCapacityReclaim.maxRecentUploadKiB <= 0 ||
+            config.criticalCapacityReclaim.maxRecentUploadKiB > 128 ||
+            config.criticalCapacityReclaim.maxEvidenceGapSeconds <= 0 ||
+            config.criticalCapacityReclaim.maxEvidenceGapSeconds > 60 ||
+            config.criticalCapacityReclaim.minReclaimGiB < 1 ||
+            config.criticalCapacityReclaim.minImprovementFactor < 2 ||
+            config.criticalCapacityReclaim.minImprovementFactor > 16 ||
             (config.criticalLargeReclaim.enabled && (!config.emergencyReclaim.enabled || !config.executionGuard.enabled)) ||
             (config.smallDeficitPlanning.enabled && !config.reclaimPlanning.enabled) ||
             (config.stalledCleanup.enabled && !config.executionGuard.enabled) ||
@@ -510,6 +840,11 @@
             config.sharedGroupReclaim.maxPlanSeconds > 300 || config.sharedGroupReclaim.safetyHeadroomGiB <= 0 ||
             (config.sharedGroupReclaim.enabled && (!config.reclaimPlanning.enabled || !config.executionGuard.enabled ||
                 !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
+            (config.groupPhaseGuard.enabled && (!config.recoveryLargeReclaim.enabled ||
+                !config.sharedGroupReclaim.enabled || !config.executionGuard.enabled)) ||
+            (config.groupStartAdmission.enabled && (!config.recoveryLargeReclaim.enabled || !config.precriticalReclaim.enabled ||
+                !config.sharedGroupReclaim.enabled || !config.executionGuard.enabled || config.groupPhaseGuard.enabled)) ||
+            config.groupStartAdmission.minDirectImprovementFactor < 2 || config.groupStartAdmission.minDirectImprovementFactor > 8 ||
             (config.reclaimPlanning.enabled && config.maxDelete !== 1) ||
             (config.precriticalHold.enabled && !config.precriticalReclaim.enabled) ||
             config.executionGuard.maxSnapshotAgeSeconds <= 0 ||
@@ -579,6 +914,7 @@
             : !newSnapshot && now - state.lastFreshAt > config.observation.maxGapSeconds;
         if (stale || maindata.torrents.length > config.maxTrackedTorrents) {
             callPath = 'rejected';
+            invalidateInventory(stale ? 'stale-snapshot' : 'state-limit');
             state.spaceTrend = null;
             state.precriticalHoldState = null;
             recordGroupCancellation(stale ? 'stale-snapshot' : 'state-limit');
@@ -645,6 +981,12 @@
                 ? (previousSpacePressure ? state.spacePressureSeconds + interval : 0) : 0;
             state.pressureWasFresh = pressureFresh;
             const critical = validSpace && free < config.disk.criticalGiB * GiB;
+            const criticalDownloadedActive = critical && config.criticalDownloadedReclaim.enabled;
+            const cc = config.criticalCapacityReclaim;
+            state.criticalCapacitySeconds = cc.enabled && critical && pressureFresh &&
+                state.capacityWasCriticalFresh && continuous && interval <= cc.maxEvidenceGapSeconds
+                ? state.criticalCapacitySeconds + interval : 0;
+            state.capacityWasCriticalFresh = critical && pressureFresh;
             const targetBytes = state.spacePressure ? Math.max(0, recover - free) : 0;
             if (!continuous || !validSpace || !state.spacePressure || !config.emergencyReclaim.enabled)
                 state.reclaimEpisode = false;
@@ -729,6 +1071,31 @@
             const shortAlpha = continuous ? -Math.expm1(-interval / config.observation.shortSeconds) : 0;
             const longAlpha = continuous ? -Math.expm1(-interval / config.observation.longSeconds) : 0;
             const trackerMatches = (host, pattern) => host === pattern || host.endsWith('.' + pattern);
+            // 有界纯值缓存：仅类别/Tracker规范化与静态配置匹配，不缓存年龄、上传或动态资格。
+            const categoryFact = category => {
+                let fact = state.categoryFacts.get(category);
+                if (!fact) {
+                    fact = { free: category.toUpperCase().split(/[|,;\s]+/).some(token => freeTokens.has(token)),
+                        excluded: excludes.some(x => category.toLowerCase().includes(x)),
+                        required: category.match(/(?:^|\|)(\d+)\s*H(?:\|R(\d+(?:\.\d+)?))?(?=\||$)/i),
+                        stalledRequired: /(?:^|\|)\d+\s*H(?=\||$)/i.test(category) };
+                    if (state.categoryFacts.size >= 256) state.categoryFacts.clear();
+                    state.categoryFacts.set(category, fact);
+                }
+                return fact;
+            };
+            const trackerFact = raw => {
+                const key = typeof raw === 'string' ? raw : '';
+                let fact = state.trackerFacts.get(key);
+                if (!fact) {
+                    let host = key.toLowerCase();
+                    if (host.includes('://')) { try { host = new URL(host).hostname; } catch (_) { host = ''; } }
+                    fact = { host, excluded: excludedTrackers.some(x => trackerMatches(host, x)) };
+                    if (state.trackerFacts.size >= 256) state.trackerFacts.clear();
+                    state.trackerFacts.set(key, fact);
+                }
+                return fact;
+            };
             // 与 Client.deleteTorrent 的严格 name/size/savePath 比较一致；仅在内存保留路径。
             // 受保护/无效状态的其他任务也会阻止 Vertex 删文件，必须一起参与分组；重复 hash 不增计。
             const storageGroups = new Map();
@@ -736,16 +1103,54 @@
             if (config.sharedDataReclaim.enabled) for (const t of maindata.torrents) {
                 if (!t || typeof t.hash !== 'string' || !t.hash || typeof t.name !== 'string' ||
                     !finite(t.size) || t.size <= 0 || typeof t.savePath !== 'string' || !t.savePath) continue;
-                const groupKey = JSON.stringify([t.name, t.size, t.savePath]);
+                let identity = state.storageIdentities.get(t.hash);
+                if (!identity || identity.name !== t.name || identity.size !== t.size || identity.path !== t.savePath) {
+                    identity = { name: t.name, size: t.size, path: t.savePath,
+                        key: JSON.stringify([t.name, t.size, t.savePath]) };
+                    state.storageIdentities.set(t.hash, identity);
+                }
+                const groupKey = identity.key;
                 if (!storageGroups.has(groupKey)) storageGroups.set(groupKey, new Set());
                 storageGroups.get(groupKey).add(t.hash);
                 storageKeys.set(t.hash, groupKey);
             }
+            for (const hash of state.storageIdentities.keys()) if (!storageKeys.has(hash)) state.storageIdentities.delete(hash);
             const planner = config.reclaimPlanning, groupConfig = config.sharedGroupReclaim;
             const smallPlanning = config.smallDeficitPlanning.enabled && targetBytes > 0 && targetBytes < planner.minTargetGiB * GiB;
             const planningActive = planner.enabled && state.spacePressure && !critical &&
                 (targetBytes >= planner.minTargetGiB * GiB || smallPlanning);
             const criticalLargeActive = critical && config.criticalLargeReclaim.enabled;
+            const cadence = Math.ceil(config.disk.cooldownSeconds / pc.actionIntervalSeconds) * pc.actionIntervalSeconds;
+            const effectiveTrendReady = Boolean(pressureFresh && state.spaceTrend && state.spaceTrend.intervals >= pc.minIntervals &&
+                continuous && interval <= pc.maxEvidenceGapSeconds);
+            const consumptionPerSlotBytes = effectiveTrendReady ? Math.min(targetBytes,
+                state.spaceTrend.rate * Math.max(pc.actionIntervalSeconds, cadence)) : 0;
+            const capacityMinimumDirectBytes = Math.min(targetBytes,
+                Math.max(cc.minReclaimGiB * GiB, consumptionPerSlotBytes * cc.minImprovementFactor));
+            const tail = config.recoveryTailReclaim;
+            // spacePressure/其持续时间本身有恢复滞回；不修改原4GiB恢复/组阶段开关，不制造新权限。
+            const tailActive = tail.enabled && pressureFresh && continuous && interval <= Math.min(60, pc.maxEvidenceGapSeconds) &&
+                validSpace && !critical && !precriticalRanking &&
+                state.spacePressure && targetBytes > 0 && targetBytes < config.recoveryLargeReclaim.minTargetGiB * GiB &&
+                (state.reclaimEpisode || state.spacePressureSeconds >= config.recoveryLargeReclaim.minPressureSeconds);
+            const tailHorizon = Math.min(pc.maxForecastSeconds, Math.max(0, now - sampleTime) +
+                Math.max(pc.actionIntervalSeconds, cadence) + pc.executionDelaySeconds);
+            const tailTrendUsed = tailActive && effectiveTrendReady && state.spaceTrend.rate > 0;
+            const tailTargetBytes = tailActive ? Math.min(tail.maxTargetGiB * GiB,
+                Math.max(tail.minUsefulGiB * GiB, targetBytes + (tailTrendUsed ? state.spaceTrend.rate * tailHorizon : 0))) : 0;
+            const tailMaxDirectBytes = tailTargetBytes + tail.maxOvershootGiB * GiB;
+            const tailCost = candidate => (Math.max(0, candidate.futureBenefitBytes) + planner.actionCostMiB * MiB +
+                Math.max(0, candidate.storage.directReclaimBytes - tailTargetBytes) / GiB * planner.overshootCostMiBPerGiB * MiB) /
+                Math.max(1, Math.min(candidate.storage.directReclaimBytes, tailTargetBytes));
+            const startAdmission = config.groupStartAdmission;
+            const startPhaseDue = config.recoveryLargeReclaim.minPressureSeconds - state.spacePressureSeconds;
+            const startNextSlot = Math.max(0, now - sampleTime) + cooldownRemaining + Math.max(pc.actionIntervalSeconds, cadence);
+            const startWindow = startAdmission.enabled && !state.activeGroup && !recoveryLargeActive && !critical &&
+                !state.reclaimEpisode && !precriticalRanking && pressureFresh && effectiveTrendReady &&
+                interval <= Math.min(60, pc.maxEvidenceGapSeconds) && consumptionPerSlotBytes > 0 &&
+                targetBytes >= config.recoveryLargeReclaim.minTargetGiB * GiB && startPhaseDue > 0 && startPhaseDue <= startNextSlot;
+            const tailDirectOptions = [];
+            let bestTailDirect = null;
             let legacyEmergencyBest = null;
             const stallConfig = config.stalledCleanup;
             // 小型独立证据仓库跨规则 build 重建保留；不读外部数据库，不把停机时间当有效观察。
@@ -761,8 +1166,90 @@
                 }
                 while (root.stalledV1.size > 32) root.stalledV1.delete(root.stalledV1.keys().next().value);
             }
+            const inv = config.inventoryRetirement;
+            const inventoryMinSeedSeconds = inv.oldSeedMode ? Math.max(inv.minSeedSeconds, inv.oldSeedSeconds) : inv.minSeedSeconds;
+            // 调度目标不是资格/断档阈值；放在库存 signature 外，兼容热更新不清空已有证据/预算。
+            const inventoryEvidenceInterval = Math.min(40, inv.maxEvidenceGapSeconds / 3);
+            const inventoryExcluded = (category, host) => categoryFact(category).excluded ||
+                excludedTrackers.some(x => trackerMatches(host, x));
+            let inventoryStore = null, inventoryEvaluate = false, managedCompleted = 0, completedCount = 0;
+            const inventoryOptions = [], inventorySeen = new Set(), inventoryCounted = new Set();
+            if (inv.enabled) {
+                if (!root.inventoryV1) root.inventoryV1 = new Map();
+                const storeKey = key + ':' + MODE;
+                const inventorySignature = JSON.stringify(['strict-cold-v2', inv, config.protection,
+                    config.executionGuard.maxSnapshotAgeSeconds]);
+                inventoryStore = root.inventoryV1.get(storeKey);
+                if (!inventoryStore) inventoryStore = { tasks: new Map(), active: false,
+                    issuedAt: [], lastIssuedAt: -Infinity, pending: new Map() };
+                inventoryDiagnostics(inventoryStore);
+                // v21：动作策略可迁移，观察口径必须逐字段一致；不把旧15h封顶种龄补成48h。
+                // 只在进入/退出老种模式时兼容白名单；旧模式间仍只兼容原预算变更。
+                if (inventorySignature !== inventoryStore.signature) {
+                    try {
+                        const previous = JSON.parse(inventoryStore.signature);
+                        const actionKeys = ['oldSeedMode', 'oldSeedSeconds', 'sharedOnly', 'intervalSeconds',
+                            'maxPerDay', 'maxCompleted', 'resumeCompleted'];
+                        const evidence = value => Object.fromEntries(Object.entries(value).filter(([k]) => !actionKeys.includes(k) && k !== 'lowActivity'));
+                        const previousLow = previous && previous[1] && previous[1].lowActivity;
+                        const knownLow = previousLow === undefined || (previousLow && typeof previousLow === 'object' &&
+                            !Array.isArray(previousLow) && typeof previousLow.enabled === 'boolean' &&
+                            Object.keys(previousLow).sort().join(',') === Object.keys(inv.lowActivity).sort().join(',') &&
+                            Object.entries(previousLow).every(([k, v]) => k === 'enabled' || nonnegative(v)) &&
+                            (!previousLow.enabled || inventoryStore.activitySchema === 'bounded-transfer-v1'));
+                        if (Array.isArray(previous) && previous.length === 4 && previous[0] === 'strict-cold-v2' &&
+                            previous[1] && typeof previous[1] === 'object' && !Array.isArray(previous[1]) &&
+                            knownLow && (inv.oldSeedMode || previous[1].oldSeedMode === true) &&
+                            JSON.stringify([previous[0], evidence(previous[1]), previous[2], previous[3]]) ===
+                                JSON.stringify(['strict-cold-v2', evidence(inv), config.protection, config.executionGuard.maxSnapshotAgeSeconds])) {
+                            if (previous[1].maxCompleted !== inv.maxCompleted || previous[1].resumeCompleted !== inv.resumeCompleted)
+                                inventoryStore.active = false;
+                            inventoryStore.signature = inventorySignature;
+                            // 强制按当前门槛重算候选；保留任务记录、诊断、pending 与已发放预算。
+                            inventoryStore.lastEvaluationAt = null; inventoryStore.lastCounts = null; inventoryStore.lastStock = null;
+                        }
+                    } catch (_) { /* Unknown evidence signatures still reset below. */ }
+                }
+                // Budget-only reloads preserve evidence and the existing attempt ledger.
+                // Every eligibility/protection field still participates in the exact strict-cold-v2 signature.
+                if (inventoryStore.signature !== inventorySignature) {
+                    try {
+                        const previous = JSON.parse(inventoryStore.signature);
+                        if (Array.isArray(previous) && previous.length === 4 && previous[0] === 'strict-cold-v2' &&
+                            previous[1] && typeof previous[1] === 'object' && !Array.isArray(previous[1]) &&
+                            Number.isInteger(previous[1].maxPerDay) && previous[1].maxPerDay >= 1 && previous[1].maxPerDay <= 256 &&
+                            JSON.stringify([previous[0], { ...previous[1], maxPerDay: inv.maxPerDay }, previous[2], previous[3]]) === inventorySignature)
+                            inventoryStore.signature = inventorySignature;
+                    } catch (_) { /* Unknown signatures keep the original fail-closed evidence reset. */ }
+                }
+                if (inventoryStore.signature !== inventorySignature) {
+                    if (inventoryStore.signature !== undefined) recordInventoryReset(inventoryStore, 'configuration-changed');
+                    inventoryStore.tasks.clear(); inventoryStore.active = false;
+                    inventoryStore.lastEvaluationAt = null; inventoryStore.lastCounts = null; inventoryStore.lastStock = null;
+                    inventoryStore.signature = inventorySignature;
+                }
+                if (inv.lowActivity.enabled) inventoryStore.activitySchema = 'bounded-transfer-v1';
+                root.inventoryV1.delete(storeKey); root.inventoryV1.set(storeKey, inventoryStore);
+                while (root.inventoryV1.size > 32) root.inventoryV1.delete(root.inventoryV1.keys().next().value);
+                inventoryStore.issuedAt = inventoryStore.issuedAt.filter(t => now - t < 86400);
+                // 90秒硬上限时提前至30秒调度目标（原20秒资源轮次通常每40秒实际采样）。
+                // 上一轮未到目标只会差<30秒；下一有效资源间隔<=60秒时不会自行拖过90秒。
+                // 真正>90秒断档仍由逐任务 connected 检查重置，绝不补时间或放宽资格。
+                inventoryEvaluate = !finite(inventoryStore.lastEvaluationAt) || sampleTime < inventoryStore.lastEvaluationAt ||
+                    sampleTime - inventoryStore.lastEvaluationAt >= inventoryEvidenceInterval;
+                if (!pressureFresh) {
+                    recordInventoryReset(inventoryStore, runtime && runtime.status === false ? 'runtime-unhealthy' : 'snapshot-age-or-clock');
+                    inventoryStore.tasks.clear(); inventoryStore.lastCounts = null; inventoryStore.lastStock = null;
+                    inventoryStore.lastEvaluationAt = null; inventoryEvaluate = false;
+                } else if (inventoryEvaluate) inventoryStore.lastEvaluationAt = sampleTime;
+                if (!inventoryEvaluate && inventoryStore.lastStock) {
+                    completedCount = inventoryStore.lastStock.completedCount;
+                    managedCompleted = inventoryStore.lastStock.managedCompleted;
+                }
+            }
             const planGroups = new Map();
             let bestPlannedDirect = null, maxSafeCompletedDirectBytes = 0;
+            let capacityBest = null, capacitySafeDirectBytes = 0, capacityQualified = 0, phaseDirectBest = null;
             let storageKnown = 0;
             let sharedDataTasks = 0;
             const shortlist = [];
@@ -799,7 +1286,14 @@
                 torrentOnlyOrder(a, b) || a.emergency.rank - b.emergency.rank ||
                 b.emergency.usefulReclaimBytes - a.emergency.usefulReclaimBytes ||
                 a.futureBenefitBytes - b.futureBenefitBytes || compare(a, b);
-            const compareEmergency = (a, b) => !criticalLargeActive && !recoveryLargeActive ? compareEmergencyLegacy(a, b) :
+            // 不再将完成/年轻/历史 EMA 档放在体积前；大逻辑共享体积仍不能压过真实直接回收。
+            const compareCriticalDownloaded = (a, b) => torrentOnlyOrder(a, b) ||
+                a.criticalDownloadedReclaim.uploadRank - b.criticalDownloadedReclaim.uploadRank ||
+                b.storage.directReclaimBytes - a.storage.directReclaimBytes ||
+                a.criticalDownloadedReclaim.recentUploadBps - b.criticalDownloadedReclaim.recentUploadBps ||
+                a.emergency.rank - b.emergency.rank || (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0);
+            const compareEmergency = (a, b) => criticalDownloadedActive ? compareCriticalDownloaded(a, b) :
+                !criticalLargeActive && !recoveryLargeActive ? compareEmergencyLegacy(a, b) :
                 (!critical ? a.priority - b.priority : 0) || torrentOnlyOrder(a, b) || a.emergency.reclaimRank - b.emergency.reclaimRank ||
                 b.emergency.usefulReclaimBytes - a.emergency.usefulReclaimBytes ||
                 a.futureBenefitBytes - b.futureBenefitBytes || a.storage.directReclaimBytes - b.storage.directReclaimBytes || compare(a, b);
@@ -821,7 +1315,8 @@
                 if (s && s.seen === state.generation) continue;
                 validCount++;
                 const category = typeof t.category === 'string' ? t.category : '';
-                const isFree = category.toUpperCase().split(/[|,;\s]+/).some(token => freeTokens.has(token));
+                const categoryInfo = categoryFact(category);
+                const isFree = categoryInfo.free;
                 const complete = t.progress >= 1;
                 const paid = !isFree && !complete;
                 const uploadSpeed = nonnegative(t.uploadSpeed) ? t.uploadSpeed : 0;
@@ -890,6 +1385,32 @@
                 const returnDown = returnInterval ? Math.min(intervalDown, downloadSpeed) : 0;
                 const returnUp = returnInterval ? Math.max(intervalUp, uploadSpeed) : 0;
                 s.returnFresh = returnFresh;
+                let downloadedRecentUp = 0, downloadedUploadRank = 0, downloadedUploadInterval = false;
+                if (config.criticalDownloadedReclaim.enabled) {
+                    const fresh = pressureFresh && nonnegative(t.uploadSpeed) && nonnegative(t.downloadSpeed) &&
+                        nonnegative(maindata.uploadSpeed) && nonnegative(maindata.downloadSpeed);
+                    downloadedUploadInterval = fresh && s.downloadedWasFresh && !reset && continuous &&
+                        interval <= config.lowReturnEvidence.maxEvidenceGapSeconds && nonnegative(intervalUp);
+                    downloadedRecentUp = downloadedUploadInterval ? Math.max(uploadSpeed, intervalUp) : Math.max(uploadSpeed, conservativeUp);
+                    downloadedUploadRank = downloadedRecentUp < config.benefit.activeUploadMiB * MiB ? 0 :
+                        downloadedRecentUp >= config.uploadMbps * 1000000 / 8 * config.benefit.activeCapacityFraction ||
+                        (up > 0 && downloadedRecentUp / up >= config.benefit.activeUploadShare) ? 2 : 1;
+                    s.downloadedWasFresh = fresh;
+                }
+                if (cc.enabled) {
+                    const id = s.capacityIdentity;
+                    const identityMatches = id && id.name === t.name && id.size === t.size && id.category === category &&
+                        id.tracker === t.tracker && id.path === t.savePath && id.complete === complete &&
+                        id.completedTime === t.completedTime;
+                    const low = returnInterval && interval <= cc.maxEvidenceGapSeconds &&
+                        Math.max(intervalUp, uploadSpeed) <= cc.maxRecentUploadKiB * 1024 &&
+                        (complete ? ['uploading', 'stalledUP', 'forcedUP'].includes(t.state) : downloading);
+                    s.capacityLowSeconds = low && identityMatches && s.capacityWasLow
+                        ? Math.min(cc.lowUploadSeconds, (s.capacityLowSeconds ?? 0) + interval) : 0;
+                    s.capacityWasLow = Boolean(low);
+                    if (!identityMatches) s.capacityIdentity = { name: t.name, size: t.size, category,
+                        tracker: t.tracker, path: t.savePath, complete, completedTime: t.completedTime };
+                }
                 const effectiveDown = lr.enabled ? returnDown : Math.min(s.down, downloadSpeed);
                 const effectiveUp = lr.enabled ? returnUp : Math.max(s.shortUp, uploadSpeed);
                 const downloadShare = down > 0 ? Math.min(1, effectiveDown / down) : 0;
@@ -968,20 +1489,17 @@
                 const bandwidthRatio = useHighLoad ? recentRatio : transferRatio;
                 const bandwidthDown = useHighLoad ? recentDown : effectiveDown;
 
-                let host = typeof t.tracker === 'string' ? t.tracker.toLowerCase() : '';
-                if (host.includes('://')) {
-                    try { host = new URL(host).hostname; } catch (_) { host = ''; }
-                }
+                const trackerInfo = trackerFact(t.tracker), host = trackerInfo.host;
                 const unsafeState = /checking|allocating|metaDL|error|missingFiles/i.test(t.state);
                 const blockers = [];
                 if (unsafeState) blockers.push('unsafe-state');
                 if (!host) blockers.push('missing-tracker');
-                if (excludes.some(x => category.toLowerCase().includes(x))) blockers.push('excluded-category');
-                if (excludedTrackers.some(x => trackerMatches(host, x))) blockers.push('excluded-tracker');
+                if (categoryInfo.excluded) blockers.push('excluded-category');
+                if (trackerInfo.excluded) blockers.push('excluded-tracker');
                 if (!complete && config.protection.skipCarLimits.some(x =>
                     trackerMatches(host, x.tracker.toLowerCase()) && t.progress >= x.limit)) blockers.push('skip-car-protection');
                 if (complete && config.protection.respectCategoryRequirements) {
-                    const required = category.match(/(?:^|\|)(\d+)\s*H(?:\|R(\d+(?:\.\d+)?))?(?=\||$)/i);
+                    const required = categoryInfo.required;
                     if (required) {
                         const timeMet = finite(t.completedTime) && t.completedTime > 0 &&
                             sampleTime - t.completedTime >= Number(required[1]) * 3600;
@@ -989,11 +1507,89 @@
                         if (!timeMet && !ratioMet) blockers.push('category-requirement');
                     }
                 }
+                // 正在下载的 HR 不能凭添加时间冒充已履行做种要求；显式 HR 标签同样保留。
+                if (criticalDownloadedActive && config.protection.respectCategoryRequirements &&
+                    ((!complete && categoryInfo.required) || /(?:^|[|,;\s])HR(?=$|[|,;\s])/i.test(category)) &&
+                    !blockers.includes('category-requirement')) blockers.push('category-requirement');
                 const hardProtected = blockers.length > 0;
                 if (hardProtected) protectedCount++;
+                let inventoryRecord = null, inventoryQualified = false, inventoryRequiredQuiet = 0, inventoryProtected = hardProtected;
+                const inventoryCategoryRequirement = inv.oldSeedMode && config.protection.respectCategoryRequirements && categoryInfo.required;
+                const inventoryRequiredSeed = inventoryCategoryRequirement && !(inventoryCategoryRequirement[2] !== undefined &&
+                    t.uploaded / t.size >= Number(inventoryCategoryRequirement[2])) ?
+                    Math.max(inventoryMinSeedSeconds, Number(inventoryCategoryRequirement[1]) * 3600) : inventoryMinSeedSeconds;
+                if (inventoryEvaluate && complete) {
+                    inventoryCounted.add(t.hash);
+                    completedCount++;
+                    const managed = !inventoryExcluded(category, host);
+                    if (managed) managedCompleted++;
+                    const seedState = ['uploading', 'stalledUP', 'forcedUP'].includes(t.state);
+                    if (inventoryEvaluate && managed && seedState && nonnegative(t.completed) && finite(t.completedTime) && t.completedTime > 0 && t.completedTime <= sampleTime) {
+                        inventorySeen.add(t.hash);
+                        const reportedSeed = t.originProp && t.originProp.seeding_time;
+                        const seedKnown = reportedSeed === undefined || nonnegative(reportedSeed);
+                        const fresh = pressureFresh && seedKnown && nonnegative(t.uploadSpeed) && nonnegative(t.downloadSpeed);
+                        inventoryRecord = inventoryStore.tasks.get(t.hash);
+                        const gap = inventoryRecord ? sampleTime - inventoryRecord.at : 0;
+                        const id = inventoryRecord && inventoryRecord.identity;
+                        const validRecord = id && id.addedTime === t.addedTime && id.completedTime === t.completedTime &&
+                            id.completed === t.completed && id.size === t.size && id.name === t.name &&
+                            id.category === category && id.tracker === t.tracker && id.savePath === t.savePath &&
+                            t.uploaded >= inventoryRecord.uploaded && t.downloaded >= inventoryRecord.downloaded &&
+                            !(nonnegative(reportedSeed) && nonnegative(inventoryRecord.reportedSeed) && reportedSeed < inventoryRecord.reportedSeed);
+                        const connected = validRecord && fresh && inventoryRecord.fresh && gap > 0 && gap <= inv.maxEvidenceGapSeconds;
+                        const sameStamp = validRecord && fresh && inventoryRecord.fresh && gap === 0;
+                        const activity = inventoryRecord && (t.uploaded !== inventoryRecord.uploaded ||
+                            t.downloaded !== inventoryRecord.downloaded || t.uploadSpeed !== 0 || t.downloadSpeed !== 0);
+                        if (inventoryRecord) {
+                            const resetReason = !validRecord ? (t.uploaded < inventoryRecord.uploaded || t.downloaded < inventoryRecord.downloaded ||
+                                (nonnegative(reportedSeed) && nonnegative(inventoryRecord.reportedSeed) && reportedSeed < inventoryRecord.reportedSeed)
+                                ? 'counter-rollback' : 'identity-changed') : !fresh ? 'invalid-seed-or-speed' :
+                                !sameStamp && !connected ? 'evidence-gap' : activity ? 'activity' : null;
+                            if (resetReason) recordInventoryTaskReset(inventoryStore, resetReason, inventoryRecord);
+                        } else inventoryDiagnostics(inventoryStore).newRecords++;
+                        if (!validRecord) inventoryRecord = { identity: { addedTime: t.addedTime, completedTime: t.completedTime,
+                            completed: t.completed, size: t.size, name: t.name, category, tracker: t.tracker, savePath: t.savePath },
+                            quietSeconds: 0, seedSeconds: 0 };
+                        // 严格零流量证据继续独立维护，用于无损回退；低贡献窗口只从实际增量或已证实的零流量前缀建立。
+                        if (inv.lowActivity.enabled) inventoryRecord.activityEvidence = inventoryActivityWindow(inventoryRecord,
+                            sampleTime, t.uploaded, t.downloaded,
+                            inv.coldSeconds + Math.min(inv.maxRatioBonusSeconds, inv.ratioBonusSeconds * Math.log2(1 + t.uploaded / t.size)),
+                            inv.coldSeconds + inv.maxRatioBonusSeconds, inv.lowActivity.recentSeconds, connected, sameStamp);
+                        if (connected) {
+                            inventoryRecord.seedSeconds = Math.min(inventoryRequiredSeed, inventoryRecord.seedSeconds + gap);
+                            inventoryRecord.quietSeconds = t.uploaded === inventoryRecord.uploaded && t.downloaded === inventoryRecord.downloaded &&
+                                t.uploadSpeed === 0 && t.downloadSpeed === 0 ? Math.min(30 * 86400, inventoryRecord.quietSeconds + gap) : 0;
+                        } else if (!sameStamp) { inventoryRecord.quietSeconds = 0; inventoryRecord.seedSeconds = 0; }
+                        if (t.uploadSpeed !== 0 || t.downloadSpeed !== 0 ||
+                            (sameStamp && (t.uploaded !== inventoryRecord.uploaded || t.downloaded !== inventoryRecord.downloaded)))
+                            inventoryRecord.quietSeconds = 0;
+                        if (inventoryRecord.requiredQuietSeconds === undefined || inventoryRecord.uploaded !== t.uploaded)
+                            inventoryRecord.requiredQuietSeconds = inv.coldSeconds + Math.min(inv.maxRatioBonusSeconds,
+                                inv.ratioBonusSeconds * Math.log2(1 + t.uploaded / t.size));
+                        inventoryRecord.at = sampleTime; inventoryRecord.fresh = fresh;
+                        inventoryRecord.uploaded = t.uploaded; inventoryRecord.downloaded = t.downloaded;
+                        inventoryRecord.reportedSeed = reportedSeed;
+                        inventoryStore.tasks.set(t.hash, inventoryRecord);
+                        inventoryRequiredQuiet = inventoryRecord.requiredQuietSeconds;
+                        const effectiveSeed = nonnegative(reportedSeed) ? reportedSeed : inventoryRecord.seedSeconds;
+                        // 仅加强老种库存保护，不改变原空间/带宽链的类别资格。完成年龄不能冒充实际 HR 做种时长。
+                        if (inv.oldSeedMode && config.protection.respectCategoryRequirements) {
+                            const required = categoryInfo.required;
+                            if (/(?:^|[|,;\s])HR(?=$|[|,;\s])/i.test(category) || (required &&
+                                effectiveSeed < Number(required[1]) * 3600 &&
+                                !(required[2] !== undefined && t.uploaded / t.size >= Number(required[2])))) inventoryProtected = true;
+                        }
+                        inventoryQualified = fresh && !inventoryProtected && mature &&
+                            sampleTime - t.completedTime >= inventoryRequiredSeed && effectiveSeed >= inventoryRequiredSeed &&
+                            (inv.lowActivity.enabled ? inventoryActivityAllowed(inventoryRecord.activityEvidence,
+                                t.uploaded, t.downloaded, t.uploadSpeed, t.downloadSpeed, inv.lowActivity) :
+                                inventoryRecord.quietSeconds >= inventoryRequiredQuiet && t.uploadSpeed === 0 && t.downloadSpeed === 0);
+                    }
+                }
                 let stallSeconds = 0;
                 const zeroProgress = stallConfig.enabled && downloading && !hardProtected &&
-                    !(config.protection.respectCategoryRequirements && /(?:^|\|)\d+\s*H(?=\||$)/i.test(category)) &&
+                    !(config.protection.respectCategoryRequirements && categoryInfo.stalledRequired) &&
                     t.progress === 0 && t.completed === 0 && t.uploaded === 0 && t.downloaded === 0 &&
                     t.uploadSpeed === 0 && t.downloadSpeed === 0;
                 if (stallStore) {
@@ -1003,13 +1599,16 @@
                             now - sampleTime <= config.executionGuard.maxSnapshotAgeSeconds && runtime.status !== false;
                         let record = stallStore.tasks.get(t.hash);
                         const gap = record ? sampleTime - record.at : 0;
+                        // 当前选中的 Tracker 会随重试/轮换改变，不是同一 hash 任务的稳定身份。
+                        // 每轮仍先按当前 host 检查原保护；缺失/受保护 Tracker 不会进入这里，绝不补记观察。
                         if (!record || record.added !== t.addedTime || record.size !== t.size || record.category !== category ||
-                            record.tracker !== host || gap < 0 || gap > stallConfig.maxResumeGapSeconds) {
+                            gap < 0 || gap > stallConfig.maxResumeGapSeconds) {
                             record = { added: t.addedTime, size: t.size, category, tracker: host, seconds: 0, at: sampleTime, fresh: false };
                             stallStore.tasks.set(t.hash, record);
                         } else if (fresh && record.fresh && gap > 0 && gap <= stallConfig.maxEvidenceGapSeconds)
                             record.seconds = Math.min(stallConfig.minObservedSeconds, record.seconds + gap);
-                        record.at = sampleTime; record.fresh = fresh;
+                        // 保留当前值仅供旧代码安全回退兼容，不再作为观察计时重置条件。
+                        record.tracker = host; record.at = sampleTime; record.fresh = fresh;
                         stallSeconds = record.seconds;
                     }
                 }
@@ -1052,7 +1651,8 @@
                 }
                 // 暂停/排队任务不能被当成正在争用下载 IO 或持续亏损的活跃任务。
                 let reason = null;
-                if (blackReady) reason = 'competitive-black-car';
+                if (criticalDownloadedActive) reason = 'space-critical';
+                else if (blackReady) reason = 'competitive-black-car';
                 else if (critical) reason = 'space-critical';
                 else if (bandwidthReady) reason = 'bandwidth-low-return';
                 else if (state.spacePressure) reason = critical ? 'space-critical' : 'space-low';
@@ -1078,6 +1678,12 @@
                         sharedPeers > 0 ? 'vertex-torrent-only' : 'logical-upper-bound-delete-files' };
                 storageKnown += known ? 1 : 0;
                 sharedDataTasks += sharedPeers > 0 ? 1 : 0;
+                if (criticalDownloadedActive) {
+                    if (!nonnegative(t.completed) || t.completed > t.size) blockers.push('invalid-completed-bytes');
+                    if (!known) blockers.push('unknown-reclaim-storage');
+                    if (!nonnegative(t.uploadSpeed) || !nonnegative(t.downloadSpeed) ||
+                        !nonnegative(maindata.uploadSpeed) || !nonnegative(maindata.downloadSpeed)) blockers.push('unknown-current-rates');
+                }
                 if (!reason) {
                     if (blackSuspect && !blackQualified) blockers.push('black-car-observing');
                     if (blackQualified && finishSoon) blockers.push('finishing-soon');
@@ -1172,6 +1778,15 @@
                     ioPressureSource, blackCar: blackInfo, bandwidthCompetition: bandwidthInfo, stalledCleanup: stalledInfo,
                     lowReturnEvidence: returnEvidence
                 }, config.watch.limitPerState);
+                if (inventoryEvaluate && complete && ['uploading', 'stalledUP', 'forcedUP'].includes(t.state))
+                    inventoryOptions.push({ t, storage, record: inventoryRecord, qualified: inventoryQualified && !active,
+                        requiredQuietSeconds: inventoryRequiredQuiet, minSeedSeconds: inventoryRequiredSeed,
+                        evidenceSeconds: inv.lowActivity.enabled && inventoryRecord && inventoryRecord.activityEvidence ?
+                            inventoryRecord.activityEvidence.coverageSeconds : inventoryRecord ? inventoryRecord.quietSeconds : 0,
+                        activityEvidence: inv.lowActivity.enabled && inventoryRecord ? inventoryRecord.activityEvidence : null,
+                        groupKey, mature, hardProtected: inventoryProtected, active,
+                        seedAge: sampleTime - t.completedTime, shortUp: s.shortUp, longUp: s.longUp,
+                        futureBenefit, isFree });
                 if (!canDelete) continue;
                 const value = reason === 'competitive-black-car' ? transferRatio : reason === 'bandwidth-low-return' ? bandwidthRatio :
                     state.spacePressure ? futureBenefit / Math.max(1 / 1024, reclaimBytes / GiB) :
@@ -1228,10 +1843,47 @@
                         usefulReclaimBytes: Math.min(storage.directReclaimBytes, emergencyTargetPerSlotBytes),
                         targetPerSlotBytes: emergencyTargetPerSlotBytes };
                     emergencyEligibleByTier[tier] = (emergencyEligibleByTier[tier] ?? 0) + 1;
-                    if (criticalLargeActive && rank <= 1) Object.defineProperty(candidate, 'criticalLargeGuard', { value: true });
+                    if (criticalDownloadedActive) {
+                        candidate.criticalDownloadedReclaim = { uploadRank: downloadedUploadRank, recentUploadBps: downloadedRecentUp,
+                            uploadEvidence: downloadedUploadInterval ? 'fresh-counter-and-speed' : 'current-speed-and-history',
+                            downloadedBytes: t.completed, directReclaimBytes: storage.directReclaimBytes,
+                            sizeFirstWithinUploadRank: true, completedAndDownloadingTogether: true };
+                        Object.defineProperty(candidate, 'criticalDownloadedGuard', { value: {
+                            criticalBytes: config.disk.criticalGiB * GiB, uploadRank: downloadedUploadRank,
+                            uploadBps: downloadedRecentUp, members: groupKey === undefined ? null : storageGroups.get(groupKey) } });
+                    }
+                    if (criticalLargeActive && !criticalDownloadedActive && rank <= 1) Object.defineProperty(candidate, 'criticalLargeGuard', { value: true });
                     if (recoveryLargeActive && rank <= 1) Object.defineProperty(candidate, 'recoveryLargeGuard', { value: true });
                     if ((criticalLargeActive || recoveryLargeActive) && (!legacyEmergencyBest || compareEmergencyLegacy(candidate, legacyEmergencyBest) < 0))
                         legacyEmergencyBest = candidate;
+                }
+                if (cc.enabled && critical && candidate.emergency && storage.known &&
+                    storage.deleteFilesPlanned === true && storage.directReclaimBytes > 0) {
+                    if (candidate.emergency.rank <= 1)
+                        capacitySafeDirectBytes = Math.max(capacitySafeDirectBytes, storage.directReclaimBytes);
+                    // 不增加原可删集合：仅升级已通过硬保护、成熟/年龄、非临近完成、持续低上传的直接目标。
+                    const finishRate = Math.max(downloadSpeed, nonnegative(intervalDown) ? intervalDown : 0);
+                    const capacityFinishSoon = !complete && finishRate > 0 &&
+                        remaining <= Math.max(bc.finishGraceGiB, bw.finishGraceGiB) * GiB &&
+                        remaining / finishRate <= Math.max(bc.finishGraceSeconds, bw.finishGraceSeconds);
+                    if (reason === 'space-critical' && candidate.emergency.rank >= 2 && mature && graceMet &&
+                        typeof t.name === 'string' && t.name && nonnegative(t.completed) && t.completed > 0 && t.completed <= t.size &&
+                        storage.directReclaimBytes >= capacityMinimumDirectBytes &&
+                        candidate.emergency.softReasons.every(x => x === 'active-upload') &&
+                        s.capacityWasLow && s.capacityLowSeconds >= cc.lowUploadSeconds &&
+                        (complete ? ['uploading', 'stalledUP', 'forcedUP'].includes(t.state) :
+                            downloading && !finishSoon && !bandwidthFinishSoon && !capacityFinishSoon)) {
+                        capacityQualified++;
+                        if (!capacityBest || candidate.emergency.rank < capacityBest.emergency.rank ||
+                            (candidate.emergency.rank === capacityBest.emergency.rank &&
+                                (candidate.emergency.usefulReclaimBytes > capacityBest.emergency.usefulReclaimBytes ||
+                                    (candidate.emergency.usefulReclaimBytes === capacityBest.emergency.usefulReclaimBytes &&
+                                        (candidate.futureBenefitBytes < capacityBest.futureBenefitBytes ||
+                                            (candidate.futureBenefitBytes === capacityBest.futureBenefitBytes &&
+                                                (storage.directReclaimBytes < capacityBest.storage.directReclaimBytes ||
+                                                    (storage.directReclaimBytes === capacityBest.storage.directReclaimBytes && candidate.hash < capacityBest.hash))))))))
+                            capacityBest = candidate;
+                    }
                 }
                 // 仅对已通过全部普通资格的空间候选建成本选项，critical 仍走原应急链。
                 if (planner.enabled && !critical && state.spacePressure && candidate.priority === 2) {
@@ -1241,10 +1893,38 @@
                     const cost = useful > 0 ? (Math.max(0, futureBenefit) + planner.actionCostMiB * MiB +
                         Math.max(0, storage.directReclaimBytes - targetBytes) / GiB * planner.overshootCostMiBPerGiB * MiB) / useful : Infinity;
                     const option = { candidate, risk, cost, rankingUpload };
+                    if (tailActive && complete && storage.known && storage.deleteFilesPlanned === true &&
+                        (groupKey !== undefined && storageGroups.get(groupKey).size === 1 ||
+                            MODE === 'observe' && recordedKnown && sharedPeers === 0) && nonnegative(t.completed) &&
+                        t.completed > 0 && t.completed <= t.size && nonnegative(t.uploadSpeed) && nonnegative(t.downloadSpeed) &&
+                        nonnegative(maindata.uploadSpeed) && nonnegative(maindata.downloadSpeed) &&
+                        storage.directReclaimBytes > 0 && storage.directReclaimBytes <= tailMaxDirectBytes &&
+                        !(rankingUpload >= config.benefit.activeUploadMiB * MiB &&
+                            (rankingUpload >= config.uploadMbps * 1000000 / 8 * config.benefit.activeCapacityFraction ||
+                                (up > 0 && rankingUpload / up >= config.benefit.activeUploadShare)))) {
+                        tailDirectOptions.push({ candidate, cost: tailCost(candidate) });
+                    }
                     // 只比较同一已合并的冷/安静完成安全档；不拿更高风险的未完成或软保护
                     // 大目标冒充当前安全直接回收能力，也不为选组放宽其资格。
                     if (candidate.complete && candidate.emergency && candidate.emergency.rank <= 1)
                         maxSafeCompletedDirectBytes = Math.max(maxSafeCompletedDirectBytes, storage.directReclaimBytes);
+                    if ((config.groupPhaseGuard.enabled || startWindow) &&
+                        !recoveryLargeActive && complete && mature && graceMet &&
+                        (!config.groupStartAdmission.enabled || (nonnegative(t.completed) && t.completed <= t.size &&
+                            nonnegative(t.uploadSpeed) && nonnegative(t.downloadSpeed) &&
+                            nonnegative(maindata.uploadSpeed) && nonnegative(maindata.downloadSpeed))) &&
+                        storage.known && storage.deleteFilesPlanned === true && storage.directReclaimBytes > 0 &&
+                        !(rankingUpload >= config.benefit.activeUploadMiB * MiB &&
+                            (rankingUpload >= config.uploadMbps * 1000000 / 8 * config.benefit.activeCapacityFraction ||
+                                (up > 0 && rankingUpload / up >= config.benefit.activeUploadShare)))) {
+                        const before = phaseDirectBest;
+                        if (!before || Math.min(storage.directReclaimBytes, targetBytes) > Math.min(before.storage.directReclaimBytes, targetBytes) ||
+                            (Math.min(storage.directReclaimBytes, targetBytes) === Math.min(before.storage.directReclaimBytes, targetBytes) &&
+                                (futureBenefit < before.futureBenefitBytes ||
+                                    (futureBenefit === before.futureBenefitBytes && (storage.directReclaimBytes < before.storage.directReclaimBytes ||
+                                        (storage.directReclaimBytes === before.storage.directReclaimBytes && candidate.hash < before.hash))))))
+                            phaseDirectBest = candidate;
+                    }
                     Object.defineProperty(candidate, 'planOption', { value: option });
                     if (planningActive && useful > 0 && (!bestPlannedDirect || risk < bestPlannedDirect.risk ||
                         (risk === bestPlannedDirect.risk && (cost < bestPlannedDirect.cost ||
@@ -1269,11 +1949,37 @@
             const finishingRecoveryGroup = Boolean(activeMembers && activeMembers.size === 1 && baseline &&
                 activeMembers.has(baseline.hash) && baseline.storage.directReclaimBytes > 0 &&
                 planGroups.has(state.activeGroup.key));
-            const cadence = Math.ceil(config.disk.cooldownSeconds / pc.actionIntervalSeconds) * pc.actionIntervalSeconds;
-            const effectiveTrendReady = Boolean(pressureFresh && state.spaceTrend && state.spaceTrend.intervals >= pc.minIntervals &&
-                continuous && interval <= pc.maxEvidenceGapSeconds);
-            const consumptionPerSlotBytes = effectiveTrendReady ? Math.min(targetBytes,
-                state.spaceTrend.rate * Math.max(pc.actionIntervalSeconds, cadence)) : 0;
+            const capacitySecondsToFloor = effectiveTrendReady && state.spaceTrend.rate > 0
+                ? Math.max(0, free - cc.safetyFloorGiB * GiB) / state.spaceTrend.rate : null;
+            const capacityPending = [...state.pendingSpace].some(([hash, p]) => state.stats.has(hash) &&
+                now - p.at < config.executionGuard.pendingSeconds);
+            const capacityActive = cc.enabled && !criticalDownloadedActive && critical && effectiveTrendReady &&
+                state.criticalCapacitySeconds >= cc.minCriticalSeconds && consumptionPerSlotBytes > 0 &&
+                capacitySafeDirectBytes < consumptionPerSlotBytes && capacitySecondsToFloor !== null &&
+                capacitySecondsToFloor <= cc.maxTimeToFloorSeconds && !capacityPending;
+            const capacitySelected = Boolean(capacityActive && baseline && baseline.storage.known && capacityBest &&
+                capacityBest.hash !== baseline.hash && capacityBest.storage.directReclaimBytes >= capacityMinimumDirectBytes &&
+                capacityBest.storage.directReclaimBytes >= baseline.storage.directReclaimBytes * cc.minImprovementFactor);
+            const capacitySummary = { enabled: cc.enabled, active: capacityActive, selected: capacitySelected,
+                trendReady: effectiveTrendReady, criticalSeconds: state.criticalCapacitySeconds,
+                secondsToSafetyFloor: capacitySecondsToFloor, safetyFloorGiB: cc.safetyFloorGiB,
+                maxSafeCompletedDirectEstimateGiB: capacitySafeDirectBytes / GiB,
+                consumptionPerSlotGiB: consumptionPerSlotBytes / GiB, qualified: capacityQualified,
+                baselineHash: baseline ? baseline.hash : null,
+                baselineDirectEstimateGiB: baseline ? baseline.storage.directReclaimBytes / GiB : null,
+                pending: capacityPending, note: 'estimated release, not physical credit; critical-only bounded risk upgrade' };
+            if (capacitySelected) {
+                capacityBest.criticalCapacityReclaim = { ...capacitySummary, lowUploadSeconds: cc.lowUploadSeconds,
+                    maxRecentUploadKiB: cc.maxRecentUploadKiB, originalRiskRank: capacityBest.emergency.rank };
+                const stats = state.stats.get(capacityBest.hash);
+                Object.defineProperty(capacityBest, 'criticalCapacityGuard', { value: { stats,
+                    requiredSeconds: cc.lowUploadSeconds, maxUploadBps: cc.maxRecentUploadKiB * 1024,
+                    criticalBytes: config.disk.criticalGiB * GiB,
+                    remainingBytes: Math.max(0, capacityBest.guardIdentity.size - capacityBest.guardIdentity.completed),
+                    finishBytes: Math.max(config.blackCar.finishGraceGiB, config.bandwidthCompetition.finishGraceGiB) * GiB,
+                    finishSeconds: Math.max(config.blackCar.finishGraceSeconds, config.bandwidthCompetition.finishGraceSeconds) } });
+                shortlist[0] = capacityBest;
+            }
             const insufficientRecoveryDirect = Boolean(config.recoveryGroupFallback.enabled &&
                 config.recoveryGroupFallback.allowInsufficientDirect && recoveryLargeActive && effectiveTrendReady &&
                 baseline && baseline.priority === 2 && baseline.complete && maxSafeCompletedDirectBytes > 0 &&
@@ -1284,7 +1990,8 @@
             const effectiveRecoveryDirectPriority = recoveryLargeActive && !recoveryGroupFallbackActive;
             const planningSummary = { enabled: planner.enabled, active: planningActive, changed: false,
                 baselineHash: baseline ? baseline.hash : null, eligibleGroups: 0, blockedGroups: {},
-                activePlanId: state.activeGroup ? state.activeGroup.id : null, cancellation: null };
+                activePlanId: state.activeGroup ? state.activeGroup.id : null, cancellation: null,
+                ...(config.groupPhaseGuard.enabled ? { phaseGuard: { deferredGroups: 0, examples: [] } } : {}) };
             const cancelGroup = reason => {
                 if (!state.activeGroup) return;
                 planningSummary.cancellation = reason;
@@ -1304,6 +2011,11 @@
                     planGroups.get(plan.key).some(o => o.candidate.guardIdentity.addedTime !== plan.identities.get(o.candidate.hash)))
                     cancelGroup('member-ineligible');
             }
+            const startDirectUseful = startWindow && phaseDirectBest ? Math.min(phaseDirectBest.storage.directReclaimBytes, targetBytes) : 0;
+            const startDirectCost = startWindow && phaseDirectBest ? phaseDirectBest.planOption.cost : null;
+            const startSummary = startAdmission.enabled ? { enabled: true, checked: false, changed: false,
+                deferredGroups: 0, examples: [], originalGroupHash: null, selectedHash: null,
+                note: 'new groups only; opportunity-cost dominance, not a cancellation/success or physical credit' } : null;
             const groupOptions = [];
             if (groupConfig.enabled && !critical && !effectiveRecoveryDirectPriority && state.spacePressure) for (const [groupKey, options] of planGroups) {
                 const members = storageGroups.get(groupKey), continuing = Boolean(state.activeGroup && state.activeGroup.key === groupKey);
@@ -1328,14 +2040,59 @@
                     if (continuing) cancelGroup(blocked);
                     continue;
                 }
-                planningSummary.eligibleGroups++;
                 const eventual = Math.min(...options.map(o => o.candidate.reclaimBytes));
+                // 只看当时已知的合格直接能力；不猜未来新任务，不禁止继续/取消，也不一刀切 pressure+delay>=120。
+                const phaseDue = config.recoveryLargeReclaim.minPressureSeconds - state.spacePressureSeconds;
+                const nextSlot = cooldownRemaining + Math.max(pc.actionIntervalSeconds, cadence);
+                const directSufficient = phaseDirectBest &&
+                    phaseDirectBest.storage.directReclaimBytes >= consumptionPerSlotBytes;
+                const phaseConflict = config.groupPhaseGuard.enabled && !continuing && !recoveryLargeActive &&
+                    !state.reclaimEpisode && effectiveTrendReady && consumptionPerSlotBytes > 0 && directSufficient &&
+                    targetBytes >= config.recoveryLargeReclaim.minTargetGiB * GiB && phaseDue > 0 && phaseDue <= nextSlot &&
+                    (members.size > 2 || Math.min(phaseDirectBest.storage.directReclaimBytes, targetBytes) > Math.min(eventual, targetBytes));
+                if (phaseConflict) {
+                    planningSummary.blockedGroups['recovery-phase-conflict'] = (planningSummary.blockedGroups['recovery-phase-conflict'] ?? 0) + 1;
+                    planningSummary.phaseGuard.deferredGroups++;
+                    if (planningSummary.phaseGuard.examples.length < config.logging.maxCandidates)
+                        planningSummary.phaseGuard.examples.push({ pressureSeconds: state.spacePressureSeconds,
+                            nextSlotSeconds: nextSlot, phaseDueSeconds: phaseDue, members: members.size,
+                            eventualReclaimGiB: eventual / GiB, directHash: phaseDirectBest.hash,
+                            directEstimateGiB: phaseDirectBest.storage.directReclaimBytes / GiB });
+                    continue;
+                }
+                planningSummary.eligibleGroups++;
                 const benefit = options.reduce((sum, o) => sum + Math.max(0, o.candidate.futureBenefitBytes), 0);
                 const cost = (benefit + members.size * planner.actionCostMiB * MiB +
                     Math.max(0, eventual - targetBytes) / GiB * planner.overshootCostMiBPerGiB * MiB) / Math.max(1, Math.min(eventual, targetBytes));
+                // v20 只用当时已合格、当前/历史均无显著贡献的完成直接目标；旧原型不参与新判断。
+                // 首次动作是0直接回收；若下一动作就切换恢复排序，显式计入至多一次空转动作成本。
+                let startDeferred = false;
+                if (startWindow && !continuing) {
+                    startSummary.checked = true;
+                    const groupUseful = Math.min(eventual, targetBytes);
+                    const exposedGroupCost = cost + planner.actionCostMiB * MiB / Math.max(1, groupUseful);
+                    startDeferred = Boolean(phaseDirectBest && groupUseful > 0 &&
+                        startDirectUseful >= consumptionPerSlotBytes &&
+                        startDirectUseful >= groupUseful * startAdmission.minDirectImprovementFactor &&
+                        startDirectCost < exposedGroupCost * (1 - planner.minImprovementFraction));
+                    if (startDeferred) {
+                        planningSummary.eligibleGroups--;
+                        startSummary.deferredGroups++;
+                        planningSummary.blockedGroups['group-start-dominated'] = (planningSummary.blockedGroups['group-start-dominated'] ?? 0) + 1;
+                        if (startSummary.examples.length < config.logging.maxCandidates) startSummary.examples.push({
+                            pressureSeconds: state.spacePressureSeconds, phaseDueSeconds: startPhaseDue,
+                            nextSlotSeconds: startNextSlot, members: members.size,
+                            memberHashes: options.map(o => o.candidate.hash).sort(), eventualReclaimGiB: eventual / GiB,
+                            groupUsefulGiB: groupUseful / GiB, groupCost: cost, exposedGroupCost,
+                            directHash: phaseDirectBest.hash, directUsefulGiB: startDirectUseful, directCost: startDirectCost,
+                            directFutureBenefitMiB: phaseDirectBest.futureBenefitBytes / MiB,
+                            consumptionPerSlotGiB: consumptionPerSlotBytes / GiB });
+                    }
+                }
                 // 成员顺序确定，禁止把全组体积计入此次直接回收或一次发放多个成员。
                 const selected = options.reduce((a, b) => compare(a.candidate, b.candidate) <= 0 ? a : b).candidate;
-                groupOptions.push({ candidate: selected, risk: 0, cost, continuing, key: groupKey, options, eventual, benefit, delay, freeAtRelease });
+                groupOptions.push({ candidate: selected, risk: 0, cost, continuing, key: groupKey, options,
+                    eventual, benefit, delay, freeAtRelease, ...(startAdmission.enabled ? { startDeferred } : {}) });
             }
             // 默认保持 capped-useful；v14 只允许通过原资格/预测/改善门槛的冷组替代低效直接目标。
             if (baseline && baseline.priority === 2 && !critical && !effectiveRecoveryDirectPriority && (planningActive || state.activeGroup)) {
@@ -1343,11 +2100,18 @@
                 if (choice && bestPlannedDirect && bestPlannedDirect.risk <= choice.risk &&
                     bestPlannedDirect.cost < choice.cost * (1 - planner.minImprovementFraction)) choice = bestPlannedDirect;
                 // 先确定全局最佳组再应用一次改善门槛，避免 Map 遍历顺序影响选择。
-                let bestGroup = null;
+                let bestGroup = null, originalGroup = null;
+                const preferGroup = (a, b) => !b || (a.continuing && !b.continuing) ||
+                    (a.continuing === b.continuing && (a.cost < b.cost ||
+                        (a.cost === b.cost && compare(a.candidate, b.candidate) < 0)));
                 for (const option of groupOptions) {
-                    if (!bestGroup || (option.continuing && !bestGroup.continuing) ||
-                        (option.continuing === bestGroup.continuing && (option.cost < bestGroup.cost ||
-                            (option.cost === bestGroup.cost && compare(option.candidate, bestGroup.candidate) < 0)))) bestGroup = option;
+                    if (startAdmission.enabled && preferGroup(option, originalGroup)) originalGroup = option;
+                    if (!option.startDeferred && preferGroup(option, bestGroup)) bestGroup = option;
+                }
+                if (startSummary && originalGroup && originalGroup.startDeferred &&
+                    choice && originalGroup.risk <= choice.risk && originalGroup.cost < choice.cost * (1 - planner.minImprovementFraction)) {
+                    startSummary.changed = true;
+                    startSummary.originalGroupHash = originalGroup.candidate.hash;
                 }
                 if (bestGroup && (bestGroup.continuing || (choice && bestGroup.risk <= choice.risk &&
                     bestGroup.cost < choice.cost * (1 - planner.minImprovementFraction)))) choice = bestGroup;
@@ -1374,6 +2138,38 @@
                     planningSummary.changed = selected.hash !== baseline.hash;
                 }
             }
+            if (startSummary && startSummary.changed) startSummary.selectedHash = shortlist[0] ? shortlist[0].hash : null;
+            // 原普通/恢复/共享组决策先完成；尾段只替换已选的完成直接目标，绝不新开/取消/抢占组。
+            const tailBaseline = shortlist[0];
+            const tailBaselineCost = tailActive && tailBaseline && tailBaseline.priority === 2 && tailBaseline.complete &&
+                tailBaseline.storage.known && tailBaseline.storage.deleteFilesPlanned === true && tailBaseline.storage.directReclaimBytes > 0
+                ? tailCost(tailBaseline) : null;
+            if (tailBaselineCost !== null && !state.activeGroup && !tailBaseline.groupReclaim) for (const option of tailDirectOptions) {
+                const candidate = option.candidate;
+                if (candidate.hash === tailBaseline.hash ||
+                    candidate.storage.directReclaimBytes < tailBaseline.storage.directReclaimBytes * tail.minImprovementFactor) continue;
+                if (!bestTailDirect || option.cost < bestTailDirect.cost ||
+                    (option.cost === bestTailDirect.cost && (candidate.storage.directReclaimBytes < bestTailDirect.candidate.storage.directReclaimBytes ||
+                        (candidate.storage.directReclaimBytes === bestTailDirect.candidate.storage.directReclaimBytes && candidate.hash < bestTailDirect.candidate.hash))))
+                    bestTailDirect = option;
+            }
+            const tailSelected = Boolean(bestTailDirect && bestTailDirect.cost < tailBaselineCost * (1 - planner.minImprovementFraction));
+            if (tailSelected) {
+                const selected = bestTailDirect.candidate;
+                selected.recoveryTailReclaim = { targetGiB: tailTargetBytes / GiB, maxDirectGiB: tailMaxDirectBytes / GiB,
+                    baselineHash: tailBaseline.hash, baselineDirectGiB: tailBaseline.storage.directReclaimBytes / GiB,
+                    baselineFutureBenefitBytes: tailBaseline.futureBenefitBytes, baselineCost: tailBaselineCost,
+                    selectedCost: bestTailDirect.cost, trendUsed: tailTrendUsed };
+                Object.defineProperty(selected, 'recoveryTailGuard', { value: { freeBytes: free, recoverBytes: recover } });
+                shortlist[0] = selected;
+            }
+            const tailSummary = tail.enabled ? { enabled: true, active: tailActive, selected: tailSelected,
+                pressureSeconds: state.spacePressureSeconds, deficitGiB: targetBytes / GiB, targetGiB: tailTargetBytes / GiB,
+                minUsefulGiB: tail.minUsefulGiB, maxTargetGiB: tail.maxTargetGiB, maxOvershootGiB: tail.maxOvershootGiB,
+                trendUsed: tailTrendUsed, horizonSeconds: tailHorizon, actionCadenceSeconds: Math.max(pc.actionIntervalSeconds, cadence),
+                baselineHash: tailBaseline ? tailBaseline.hash : null, baselineCost: tailBaselineCost,
+                bestDirectCost: bestTailDirect ? bestTailDirect.cost : null,
+                note: 'bounded ordinary completed direct reranking; estimates not physical credit; groups unchanged' } : null;
             planningSummary.activePlanId = state.activeGroup ? state.activeGroup.id : null;
             for (const [hash, s] of state.stats) if (s.seen !== state.generation) state.stats.delete(hash);
             if (stallStore) for (const hash of stallStore.tasks.keys()) {
@@ -1390,6 +2186,164 @@
                 decision.push(candidate);
                 reclaim += candidate.storage.directReclaimBytes;
                 logicalReclaim += candidate.reclaimBytes;
+            }
+            // 只在原资源链没有动作时考虑库存；不改变空间/共享组排序、取消或回收反馈时序。
+            let inventorySummary;
+            if (inventoryStore) {
+                const countedCompleted = inventoryCounted;
+                if (inventoryEvaluate) for (const t of maindata.torrents) {
+                    if (!t || typeof t.hash !== 'string' || !t.hash || countedCompleted.has(t.hash) || t.progress !== 1) continue;
+                    countedCompleted.add(t.hash); completedCount++;
+                    const category = typeof t.category === 'string' ? t.category : '';
+                    let host = typeof t.tracker === 'string' ? t.tracker.toLowerCase() : '';
+                    if (host.includes('://')) { try { host = new URL(host).hostname; } catch (_) { host = ''; } }
+                    if (!inventoryExcluded(category, host)) managedCompleted++;
+                }
+                if (inventoryEvaluate) for (const hash of inventoryStore.tasks.keys())
+                    if (!inventorySeen.has(hash)) {
+                        recordInventoryTaskReset(inventoryStore, 'removed-or-untracked', inventoryStore.tasks.get(hash));
+                        inventoryStore.tasks.delete(hash);
+                    }
+                for (const [hash, at] of inventoryStore.pending)
+                    if (!state.stats.has(hash) || now - at >= config.executionGuard.pendingSeconds) inventoryStore.pending.delete(hash);
+                if (inventoryEvaluate) {
+                    inventoryStore.lastStock = { completedCount, managedCompleted };
+                    if (managedCompleted >= inv.maxCompleted) inventoryStore.active = true;
+                    else if (managedCompleted <= inv.resumeCompleted) inventoryStore.active = false;
+                }
+                const qualified = inventoryOptions.filter(o => o.qualified);
+                // 没有合格库存目标时，同伴选择的结果不会被使用；仍完整汇总每个任务的证据进度。
+                // 有资格时照常保留原组同伴排序，受保护/活跃的非候选同伴不能漏算。
+                const keepers = new Map();
+                const keepOrder = (a, b) => Number(a.qualified) - Number(b.qualified) ||
+                    (inv.lowActivity.enabled ? (b.activityEvidence ? b.activityEvidence.uploadedBytes / b.requiredQuietSeconds : 0) -
+                        (a.activityEvidence ? a.activityEvidence.uploadedBytes / a.requiredQuietSeconds : 0) : 0) ||
+                    (a.record ? a.record.quietSeconds : 0) - (b.record ? b.record.quietSeconds : 0) ||
+                    (a.t.hash < b.t.hash ? 1 : a.t.hash > b.t.hash ? -1 : 0);
+                const progress = inventoryEvaluate ? { longestQuietSeconds: 0, minimumRemainingQuietSeconds: null,
+                    evidenceRecords: 0, quietBuckets: { zero: 0, lt6h: 0, h6to12: 0, h12to24: 0, h24plus: 0 },
+                    ...(inv.lowActivity.enabled ? { longestLowContributionSeconds: 0, minimumRemainingLowContributionSeconds: null } : {}),
+                    blocked: { minimumSeed: 0, quietEvidence: 0, protectionOrHistory: 0, activeUpload: 0,
+                        ...(inv.lowActivity.enabled ? { lowContributionCoverage: 0, transferBudgetOrRate: 0 } : {}) } } : inventoryStore.lastProgress;
+                for (const o of inventoryOptions) {
+                    if (qualified.length > 0 && o.groupKey !== undefined && (!keepers.has(o.groupKey) || keepOrder(o, keepers.get(o.groupKey)) < 0))
+                        keepers.set(o.groupKey, o);
+                    if (o.record && progress) {
+                        const quiet = o.record.quietSeconds, remaining = Math.max(0, o.requiredQuietSeconds - quiet);
+                        progress.evidenceRecords++;
+                        progress.longestQuietSeconds = Math.max(progress.longestQuietSeconds, quiet);
+                        progress.minimumRemainingQuietSeconds = progress.minimumRemainingQuietSeconds === null ? remaining :
+                            Math.min(progress.minimumRemainingQuietSeconds, remaining);
+                        progress.quietBuckets[quiet === 0 ? 'zero' : quiet < 21600 ? 'lt6h' : quiet < 43200 ? 'h6to12' :
+                            quiet < 86400 ? 'h12to24' : 'h24plus']++;
+                        const seed = nonnegative(o.record.reportedSeed) ? o.record.reportedSeed : o.record.seedSeconds;
+                        if (inv.lowActivity.enabled && o.activityEvidence) {
+                            const coverage = o.activityEvidence.coverageSeconds;
+                            const left = Math.max(0, o.requiredQuietSeconds - coverage);
+                            progress.longestLowContributionSeconds = Math.max(progress.longestLowContributionSeconds, coverage);
+                            progress.minimumRemainingLowContributionSeconds = progress.minimumRemainingLowContributionSeconds === null ? left :
+                                Math.min(progress.minimumRemainingLowContributionSeconds, left);
+                            progress.blocked.lowContributionCoverage += left > 0 ? 1 : 0;
+                            progress.blocked.transferBudgetOrRate += coverage >= o.requiredQuietSeconds && !inventoryActivityAllowed(o.activityEvidence,
+                                o.t.uploaded, o.t.downloaded, o.t.uploadSpeed, o.t.downloadSpeed, inv.lowActivity) ? 1 : 0;
+                        }
+                        progress.blocked.minimumSeed += o.seedAge < o.minSeedSeconds || seed < o.minSeedSeconds ? 1 : 0;
+                        progress.blocked.quietEvidence += remaining > 0 ? 1 : 0;
+                        progress.blocked.protectionOrHistory += o.hardProtected || !o.mature ? 1 : 0;
+                        progress.blocked.activeUpload += o.active ? 1 : 0;
+                    }
+                }
+                if (inventoryEvaluate) inventoryStore.lastProgress = progress;
+                const storageEligible = o => o.storage.known &&
+                    (!inv.sharedOnly || (o.storage.sharedPeers > 0 && keepers.get(o.groupKey) && keepers.get(o.groupKey) !== o)) &&
+                    (o.storage.sharedPeers === 0 || (keepers.get(o.groupKey) && keepers.get(o.groupKey) !== o)) &&
+                    (!inv.oldSeedMode || MODE === 'observe' || o.groupKey !== undefined);
+                const options = qualified.filter(storageEligible);
+                // 数量目标不以体积排序：静默超额每6h一档；同档优先安全去重，再比较静默/完成种龄。
+                const coldBand = o => Math.floor(Math.max(0, o.evidenceSeconds - o.requiredQuietSeconds) / 21600);
+                options.sort((a, b) => (inv.lowActivity.enabled ?
+                    a.activityEvidence.uploadedBytes / a.requiredQuietSeconds - b.activityEvidence.uploadedBytes / b.requiredQuietSeconds ||
+                    a.activityEvidence.recentUploadedBytes - b.activityEvidence.recentUploadedBytes : 0) ||
+                    (inv.oldSeedMode ? coldBand(b) - coldBand(a) : 0) ||
+                    Number(a.storage.sharedPeers === 0) - Number(b.storage.sharedPeers === 0) ||
+                    b.record.quietSeconds - a.record.quietSeconds || b.seedAge - a.seedAge ||
+                    (a.t.hash < b.t.hash ? -1 : a.t.hash > b.t.hash ? 1 : 0));
+                // 库存仍须达到原恢复水位；即使 build 重建丢失空间锁存，也不能抢在救场结束前发放。
+                const freeFloorBytes = recover;
+                // 老种模式不要求全局空闲；真实资源动作/空间锁存/IO/待确认仍无条件优先。
+                const inventoryIOClear = !inv.oldSeedMode || (nonnegative(read) && nonnegative(write) &&
+                    queue < ioQueueThreshold && Math.max(read, write) < config.io.overloadPercent);
+                const resourceClear = pressureFresh && validSpace && free >= freeFloorBytes && ioKnown && !ioHigh && inventoryIOClear &&
+                    !state.spacePressure && !ioPressure && (inv.oldSeedMode ? nonnegative(maindata.downloadSpeed) &&
+                        nonnegative(maindata.uploadSpeed) : !bandwidthPressure && downloadUtilization < bw.enterUtilization) &&
+                    !state.activeGroup && state.pendingSpace.size === 0 && inventoryStore.pending.size === 0 && decision.length === 0;
+                const budgetReady = now >= inventoryStore.lastIssuedAt && now - inventoryStore.lastIssuedAt >= inv.intervalSeconds &&
+                    inventoryStore.issuedAt.length < inv.maxPerDay;
+                if (inventoryEvaluate) inventoryStore.lastCounts = { qualified: qualified.length, eligible: options.length,
+                    eligibleUnique: options.filter(o => o.storage.sharedPeers === 0).length,
+                    eligibleShared: options.filter(o => o.storage.sharedPeers > 0).length };
+                const lastCounts = inventoryStore.lastCounts || { qualified: 0, eligible: 0, eligibleUnique: 0, eligibleShared: 0 };
+                const selected = inventoryEvaluate && inventoryStore.active && resourceClear && budgetReady && options.length > 0;
+                const stockKnown = pressureFresh && Boolean(inventoryStore.lastStock);
+                inventorySummary = { enabled: true, active: inventoryStore.active, stockKnown,
+                    completedCount: stockKnown ? completedCount : null, managedCompleted: stockKnown ? managedCompleted : null,
+                    policy: inv.oldSeedMode ? 'count-old-low-value' : 'shared-cold-inventory',
+                    evidenceMode: inv.lowActivity.enabled ? 'bounded-transfer-v1' : 'strict-zero-transfer',
+                    ...(inv.lowActivity.enabled ? { lowActivity: { ...inv.lowActivity }, bucketSeconds: { long: 3600, recent: 300 } } : {}),
+                    maxCompleted: inv.maxCompleted, resumeCompleted: inv.resumeCompleted, minSeedSeconds: inventoryMinSeedSeconds,
+                    baseMinSeedSeconds: inv.minSeedSeconds, oldSeedMode: inv.oldSeedMode, oldSeedSeconds: inv.oldSeedSeconds,
+                    excludedCompleted: stockKnown ? completedCount - managedCompleted : null,
+                    overLimit: stockKnown ? Math.max(0, managedCompleted - inv.maxCompleted) : null,
+                    remainingToResume: stockKnown && inventoryStore.active ? Math.max(0, managedCompleted - inv.resumeCompleted) : 0,
+                    tracked: inventoryStore.tasks.size, qualified: stockKnown ? lastCounts.qualified : null,
+                    eligible: stockKnown ? lastCounts.eligible : null,
+                    eligibleUnique: stockKnown ? lastCounts.eligibleUnique : null, eligibleShared: stockKnown ? lastCounts.eligibleShared : null,
+                    evidenceStatus: stockKnown ? 'fresh-or-cached' : 'invalid', progress: stockKnown ? progress : null,
+                    diagnostics: { ...inventoryDiagnostics(inventoryStore),
+                        globalResetReasons: { ...inventoryStore.diagnostics.globalResetReasons },
+                        taskQuietResetReasons: { ...inventoryStore.diagnostics.taskQuietResetReasons } },
+                    blockers: { storageOrCompanion: stockKnown ? lastCounts.qualified - lastCounts.eligible : null,
+                        noCompanion: stockKnown ? lastCounts.qualified - lastCounts.eligible : null,
+                        resourcePriority: stockKnown && !resourceClear ? lastCounts.eligible : 0,
+                        budgetOrPending: stockKnown && !budgetReady ? lastCounts.eligible : 0 },
+                    evaluated: inventoryEvaluate, evidenceSampleTime: inventoryStore.lastEvaluationAt,
+                    evidenceIntervalSeconds: inventoryEvidenceInterval,
+                    maxEvidenceGapSeconds: inv.maxEvidenceGapSeconds,
+                    evidenceHeadroomSeconds: inv.maxEvidenceGapSeconds - inventoryEvidenceInterval,
+                    selected, resourceClear, budgetReady, issuedLast24h: inventoryStore.issuedAt.length,
+                    intervalSeconds: inv.intervalSeconds, maxPerDay: inv.maxPerDay, sharedOnly: inv.sharedOnly,
+                    note: (inv.lowActivity.enabled ? 'fresh bounded actual-counter windows; conservative bucket edges; ' : 'strict fresh zero-counter evidence; ') +
+                        'selections/true budgets are not successful deletions' };
+                if (selected) {
+                    const o = options[0], t = o.t;
+                    const metadata = { policy: inventorySummary.policy, minSeedSeconds: o.minSeedSeconds,
+                        seedAgeSeconds: o.seedAge, quietSeconds: o.record.quietSeconds,
+                        ...(inv.lowActivity.enabled ? { evidenceMode: 'bounded-transfer-v1',
+                            lowContributionSeconds: o.evidenceSeconds, trafficEvidence: { ...o.activityEvidence } } : {}),
+                        requiredQuietSeconds: o.requiredQuietSeconds, historicalUploadOverSize: t.uploaded / t.size,
+                        seedingSeconds: nonnegative(o.record.reportedSeed) ? o.record.reportedSeed : o.record.seedSeconds,
+                        companionHash: o.storage.sharedPeers > 0 ? keepers.get(o.groupKey).t.hash : null };
+                    const candidate = { hash: t.hash, reason: 'inventory-cold-completed', value: -o.evidenceSeconds,
+                        reclaimBytes: o.storage.logicalReclaimBytes, storage: o.storage, shortUploadBps: o.shortUp,
+                        longUploadBps: o.longUp, downloadBps: 0, futureBenefitBytes: o.futureBenefit, free: o.isFree,
+                        complete: true, lowSeconds: 0, priority: 4, bandwidthReliefBps: 0, ioPressureSource,
+                        blackCar: null, bandwidthCompetition: null, stalledCleanup: null, inventoryRetirement: metadata };
+                    Object.defineProperty(candidate, 'guardIdentity', { value: {
+                        addedTime: t.addedTime, size: t.size, name: t.name, category: t.category, tracker: t.tracker,
+                        savePath: t.savePath, state: t.state, progress: t.progress, completedTime: t.completedTime,
+                        completed: t.completed, uploaded: t.uploaded, downloaded: t.downloaded } });
+                    const peer = metadata.companionHash && keepers.get(o.groupKey).t;
+                    Object.defineProperty(candidate, 'inventoryGuard', { value: { store: inventoryStore,
+                        signature: inventoryStore.signature, record: o.record, config: inv, minSeedSeconds: o.minSeedSeconds,
+                        freeFloorBytes, requiredQuietSeconds: o.requiredQuietSeconds, activityEvidence: o.activityEvidence,
+                        companion: peer ? { hash: peer.hash, addedTime: peer.addedTime } : null, excludes, excludedTrackers,
+                        maxDownloadBps: config.downloadMbps * 1000000 / 8 * bw.enterUtilization } });
+                    decision.push(candidate); eligibleCount++;
+                    reclaim += candidate.storage.directReclaimBytes; logicalReclaim += candidate.reclaimBytes;
+                }
+                state.window.inventoryQualifiedOccurrences += qualified.length;
+                state.window.inventoryEligibleOccurrences += options.length;
+                state.window.inventorySelections += selected ? 1 : 0;
             }
             state.decision = decision;
             state.observedUploaded += sampleUpload;
@@ -1409,6 +2363,14 @@
                 lowReturnEvidence: { ...config.lowReturnEvidence, fastSeconds: config.blackCar.fastSustainedSeconds,
                     normalSeconds: config.blackCar.sustainedSeconds, unknownSeconds: config.blackCar.unknownSustainedSeconds,
                     bandwidthSeconds: config.bandwidthCompetition.lowReturnSeconds, highLoadSeconds: config.highLoadLowReturn.sustainedSeconds },
+                ...(inventorySummary ? { inventoryRetirement: inventorySummary } : {}),
+                ...(tailSummary ? { recoveryTailReclaim: tailSummary } : {}),
+                ...(startSummary ? { groupStartAdmission: startSummary } : {}),
+                ...(cc.enabled ? { criticalCapacityReclaim: capacitySummary } : {}),
+                ...(config.criticalDownloadedReclaim.enabled ? { criticalDownloadedReclaim: {
+                    enabled: true, active: criticalDownloadedActive, lowUploadMiB: config.benefit.activeUploadMiB,
+                    selected: criticalDownloadedActive && decision.length > 0,
+                    note: 'hard protections retained; recent upload rank then actual downloaded direct estimate, not physical credit' } } : {}),
                 recoveryLargePriorityNote: recoveryLargeActive ? 'fresh qualified completed direct reclaim; ordinary protections retained' : null,
                 criticalLargeReclaim: { enabled: config.criticalLargeReclaim.enabled, active: criticalLargeActive,
                     changed: criticalLargeActive && Boolean(legacyEmergencyBest && decision[0] && legacyEmergencyBest.hash !== decision[0].hash),
@@ -1481,6 +2443,16 @@
             w.smallDeficitPlanningEvaluations += planningActive && smallPlanning ? 1 : 0;
             w.criticalLargeEvaluations += criticalLargeActive ? 1 : 0;
             w.criticalLargeChangedEvaluations += state.latest.criticalLargeReclaim.changed ? 1 : 0;
+            w.criticalCapacityEvaluations += capacityActive ? 1 : 0;
+            w.criticalCapacitySelections += capacitySelected ? 1 : 0;
+            if (config.criticalDownloadedReclaim.enabled) {
+                w.criticalDownloadedEvaluations += criticalDownloadedActive ? 1 : 0;
+                w.criticalDownloadedSelections += criticalDownloadedActive && decision.length > 0 ? 1 : 0;
+            }
+            if (tail.enabled) {
+                w.recoveryTailEvaluations += tailActive ? 1 : 0;
+                w.recoveryTailSelections += tailSelected ? 1 : 0;
+            }
             w.recoveryLargeEvaluations += recoveryLargeActive ? 1 : 0;
             w.recoveryLargeChangedEvaluations += state.latest.recoveryLargeReclaim.changed ? 1 : 0;
             w.recoveryGroupFallbackEvaluations += recoveryGroupFallbackActive ? 1 : 0;
@@ -1490,6 +2462,13 @@
             w.stalledQualifiedOccurrences += stalledQualifiedCount;
             w.stalledEligibleOccurrences += stalledEligibleCount;
             w.groupPlanEvaluations += decision.some(c => c.groupReclaim) ? 1 : 0;
+            w.groupPhaseDeferredEvaluations += planningSummary.phaseGuard && planningSummary.phaseGuard.deferredGroups > 0 ? 1 : 0;
+            w.groupPhaseDeferredGroups += planningSummary.phaseGuard ? planningSummary.phaseGuard.deferredGroups : 0;
+            if (startSummary) {
+                w.groupStartCheckedEvaluations += startSummary.checked ? 1 : 0;
+                w.groupStartDeferredGroups += startSummary.deferredGroups;
+                w.groupStartChangedEvaluations += startSummary.changed ? 1 : 0;
+            }
             w.sharedDataKnownOccurrences += storageKnown;
             w.sharedDataTaskOccurrences += sharedDataTasks;
             w.torrentOnlyCandidateOccurrences += state.latest.sharedData.selectedTorrentOnly;
@@ -1557,6 +2536,7 @@
         return remember(allowed);
     } catch (error) {
         callPath = 'rejected';
+        invalidateInventory('evaluation-error');
         state.spaceTrend = null;
         state.precriticalHoldState = null;
         recordGroupCancellation('evaluation-error');

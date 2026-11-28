@@ -17,7 +17,12 @@ const VARIANTS = {
         bandwidthCompetition: { lowReturnSeconds: 180 }, highLoadLowReturn: { sustainedSeconds: 120 } },
     recovery_large_off: { recoveryLargeReclaim: { enabled: false } },
     recovery_group_off: { recoveryGroupFallback: { enabled: false } },
+    recovery_tail_off: { recoveryTailReclaim: { enabled: false } },
     recovery_insufficient_off: { recoveryGroupFallback: { allowInsufficientDirect: false } },
+    inventory_off: { inventoryRetirement: { enabled: false } },
+    critical_capacity_off: { criticalCapacityReclaim: { enabled: false } },
+    group_phase_off: { groupPhaseGuard: { enabled: false } },
+    group_start_off: { groupStartAdmission: { enabled: false } },
     recovery_large_group_off: { recoveryLargeReclaim: { enabled: false }, recoveryGroupFallback: { enabled: false } },
     normal_finish15: { blackCar: { finishGraceGiB: 1, finishGraceSeconds: 15 } },
     previous_finish: { blackCar: { fastFinishGraceGiB: 4, fastFinishGraceSeconds: 45 } }
@@ -34,7 +39,8 @@ function resolveVariant(policy, variant) {
     if (!Object.hasOwn(VARIANTS, variant)) throw new Error('unknown variant');
     const required = { recent_evidence_off: 'lowReturnEvidence', recovery_large_off: 'recoveryLargeReclaim',
         recovery_group_off: 'recoveryGroupFallback', recovery_large_group_off: 'recoveryGroupFallback',
-        recovery_insufficient_off: 'recoveryGroupFallback',
+        recovery_insufficient_off: 'recoveryGroupFallback', recovery_tail_off: 'recoveryTailReclaim', inventory_off: 'inventoryRetirement',
+        critical_capacity_off: 'criticalCapacityReclaim', group_phase_off: 'groupPhaseGuard', group_start_off: 'groupStartAdmission',
         confirmation_v11: 'lowReturnEvidence' }[variant];
     if (required && !policy.profile[required]?.enabled)
         throw new Error(`variant ${variant} requires enabled ${required} in ${policy.build}; select a compatible client/window`);
@@ -43,6 +49,11 @@ function resolveVariant(policy, variant) {
     if (variant === 'recovery_large_off' && policy.profile.recoveryGroupFallback?.enabled)
         throw new Error('variant recovery_large_off requires group fallback disabled; use explicit recovery_large_group_off');
     const config = merge(policy.profile, VARIANTS[variant]);
+    if (config.recoveryTailReclaim?.enabled && !config.recoveryLargeReclaim?.enabled)
+        throw new Error('enabled recovery tail requires recovery large; select recovery_tail_off separately');
+    if (config.groupStartAdmission?.enabled && (!config.recoveryLargeReclaim?.enabled || !config.precriticalReclaim?.enabled ||
+        !config.sharedGroupReclaim?.enabled || !config.executionGuard?.enabled || config.groupPhaseGuard?.enabled))
+        throw new Error('enabled group start admission requires recovery/trend/group/guard and old phase prototype off; select group_start_off separately');
     const bc = config.blackCar;
     if (bc && (bc.fastSustainedSeconds > bc.sustainedSeconds || bc.sustainedSeconds > bc.unknownSustainedSeconds))
         throw new Error(`variant ${variant} incompatible with ${policy.build}: require fast <= normal <= unknown; ` +
@@ -173,7 +184,7 @@ async function main() {
                 // numerical hot path otherwise repeatedly resolves them through the VM global
                 // proxy. The policy body/config and per-frame snapshots are untouched.
                 const body = codeFor(policy, resolved.config);
-                const intrinsics = 'Number,Math,Object,Array,Map,Set,JSON';
+                const intrinsics = 'Number,Math,Object,Array,Map,Set,JSON,Boolean,Infinity';
                 const boundIntrinsics = !referenceGlobalLookups && policy.code.includes('_vertexBufferV4') &&
                     policy.code.includes('const finite = value => typeof value === \'number\' && Number.isFinite(value);');
                 const source = boundIntrinsics
@@ -212,7 +223,10 @@ async function main() {
                     precriticalRankingEvaluations: 0, precriticalHeldEvaluations: 0,
                     planningChangedEvaluations: 0, groupPlanEvaluations: 0,
                     recoveryGroupFallbackEvaluations: 0, recoveryGroupFallbackSelections: 0,
-                    recoveryInsufficientDirectEvaluations: 0, recoveryInsufficientDirectSelections: 0, emergencyCandidateTiers: {},
+                    recoveryInsufficientDirectEvaluations: 0, recoveryInsufficientDirectSelections: 0,
+                    criticalCapacityEvaluations: 0, criticalCapacitySelections: 0,
+                    groupPhaseDeferredEvaluations: 0, groupPhaseDeferredGroups: 0,
+                    inventoryQualifiedOccurrences: 0, inventoryEligibleOccurrences: 0, inventorySelections: 0, emergencyCandidateTiers: {},
                     firstCandidates: [], uniqueKeys: new Set(), builds: new Set(), variantProfiles: new Map(),
                     evaluationMode: runner.batchObserve ? 'batch-observe-first-call' : 'reference-all-calls' };
                 summaries.set(key, summary);
@@ -226,11 +240,53 @@ async function main() {
             if (state?.latest?.precriticalHold?.held) summary.precriticalHeldEvaluations++;
             if (state?.latest?.reclaimPlanning?.changed) summary.planningChangedEvaluations++;
             if (state?.decision?.some(c => c.groupReclaim)) summary.groupPlanEvaluations++;
+            if (state?.latest?.recoveryTailReclaim) {
+                summary.recoveryTailEvaluations = (summary.recoveryTailEvaluations || 0) + (state.latest.recoveryTailReclaim.active ? 1 : 0);
+                summary.recoveryTailSelections = (summary.recoveryTailSelections || 0) + (state.latest.recoveryTailReclaim.selected ? 1 : 0);
+                const selected = state.decision?.find(c => c.recoveryTailReclaim);
+                if (selected) {
+                    summary.recoveryTailExamples ||= [];
+                    const addedTime = torrents.get(selected.hash)?.added_on;
+                    if (summary.recoveryTailExamples.length < 20 && !summary.recoveryTailExamples.some(c =>
+                        c.hash === selected.hash && c.addedTime === addedTime)) summary.recoveryTailExamples.push({
+                        hash: selected.hash, addedTime, at: item.ts, directReclaimBytes: selected.storage.directReclaimBytes,
+                        futureBenefitBytes: selected.futureBenefitBytes, ...selected.recoveryTailReclaim });
+                }
+            }
             if (state?.latest?.recoveryGroupFallback?.active) summary.recoveryGroupFallbackEvaluations++;
             if (state?.latest?.recoveryGroupFallback?.selected) summary.recoveryGroupFallbackSelections++;
             if (state?.latest?.recoveryGroupFallback?.insufficientDirect) {
                 summary.recoveryInsufficientDirectEvaluations++;
                 if (state.latest.recoveryGroupFallback.selected) summary.recoveryInsufficientDirectSelections++;
+            }
+            if (state?.latest?.groupStartAdmission) {
+                const gs = state.latest.groupStartAdmission;
+                summary.groupStartCheckedEvaluations = (summary.groupStartCheckedEvaluations || 0) + (gs.checked ? 1 : 0);
+                summary.groupStartDeferredGroups = (summary.groupStartDeferredGroups || 0) + gs.deferredGroups;
+                summary.groupStartChangedEvaluations = (summary.groupStartChangedEvaluations || 0) + (gs.changed ? 1 : 0);
+                if (gs.changed) {
+                    summary.groupStartExamples ||= [];
+                    if (summary.groupStartExamples.length < 20 && !summary.groupStartExamples.some(e =>
+                        e.originalGroupHash === gs.originalGroupHash)) summary.groupStartExamples.push({
+                        at: item.ts, ...gs });
+                }
+            }
+            if (state?.latest?.reclaimPlanning?.phaseGuard?.deferredGroups) {
+                summary.groupPhaseDeferredEvaluations++;
+                summary.groupPhaseDeferredGroups += state.latest.reclaimPlanning.phaseGuard.deferredGroups;
+            }
+            if (state?.latest?.criticalCapacityReclaim?.active) summary.criticalCapacityEvaluations++;
+            if (state?.latest?.criticalCapacityReclaim?.selected) summary.criticalCapacitySelections++;
+            if (state?.latest?.criticalDownloadedReclaim) {
+                summary.criticalDownloadedEvaluations = (summary.criticalDownloadedEvaluations || 0) +
+                    (state.latest.criticalDownloadedReclaim.active ? 1 : 0);
+                summary.criticalDownloadedSelections = (summary.criticalDownloadedSelections || 0) +
+                    (state.latest.criticalDownloadedReclaim.selected ? 1 : 0);
+            }
+            if (state?.latest?.inventoryRetirement?.evaluated) {
+                summary.inventoryQualifiedOccurrences += state.latest.inventoryRetirement.qualified || 0;
+                summary.inventoryEligibleOccurrences += state.latest.inventoryRetirement.eligible || 0;
+                summary.inventorySelections += state.latest.inventoryRetirement.selected ? 1 : 0;
             }
             for (const c of state?.decision || []) {
                 summary.candidateOccurrences++;
@@ -254,7 +310,15 @@ async function main() {
                         criticalLargeReclaim: state.latest.criticalLargeReclaim || null, stalledCleanup: c.stalledCleanup || null,
                         recoveryLargeReclaim: state.latest.recoveryLargeReclaim || null,
                         recoveryGroupFallback: state.latest.recoveryGroupFallback || null,
-                        lowReturnEvidence: c.lowReturnEvidence || null });
+                        lowReturnEvidence: c.lowReturnEvidence || null,
+                        ...(state.latest.criticalCapacityReclaim ? { criticalCapacityState: state.latest.criticalCapacityReclaim } : {}),
+                        ...(c.criticalCapacityReclaim ? { criticalCapacityReclaim: c.criticalCapacityReclaim } : {}),
+                        ...(c.recoveryTailReclaim ? { recoveryTailReclaim: c.recoveryTailReclaim,
+                            recoveryTailState: state.latest.recoveryTailReclaim } : {}),
+                        ...(c.criticalDownloadedReclaim ? { criticalDownloadedReclaim: c.criticalDownloadedReclaim,
+                            criticalDownloadedState: state.latest.criticalDownloadedReclaim } : {}),
+                        ...(c.inventoryRetirement ? { inventoryRetirement: c.inventoryRetirement,
+                            inventoryState: state.latest.inventoryRetirement } : {}) });
                 }
             }
         }
@@ -281,6 +345,7 @@ async function main() {
             '所有版本均保留原始未来数据，无法模拟删除某种后带宽重新分配的影响。',
             '共享组仅在完整快照中同名同大小的全部成员已知共享数均为N-1时恢复合成组身份；其他情况不推断路径。observe不提交组执行计划、不模拟后续成员删除。',
             'observe 回放不执行 true 前的运行时/年龄/待确认动作复核；候选不是实际动作，函数计时也不能代替线上性能。',
+            '库存整理默认需要24至36小时新鲜静默证据；例行六小时/30分钟预热不能重建该长历史。observe不消费库存预算、不模拟任务消失，候选可重复。',
             '已识别Buffer策略仅调用每快照首个任务触发全量批评估，省略observe模式无动作的其余缓存调用；不重建逐种调用计时。未知布局保留全调用，可用reference-all-calls路径验证候选等价。'] }));
 }
 

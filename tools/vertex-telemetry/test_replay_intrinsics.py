@@ -24,7 +24,7 @@ class ReplayIntrinsicTests(unittest.TestCase):
             input=self.path.read_bytes(), stderr=subprocess.PIPE, timeout=15))
 
     def test_same_realm_bindings_match_global_and_full_call_reference(self):
-        for names in (['v11'], ['v12'], ['v13'], ['hdd'], ['v11', 'v12']):
+        for names in (['v11'], ['v12'], ['v13'], ['v14'], ['hdd'], ['v11', 'v12'], ['v13', 'v14']):
             self.write_input(names, DEFAULT_VARIANTS)
             # Multiple tasks exercise complete batch versus per-torrent cached calls.
             lines=[json.loads(line) for line in self.path.read_text().splitlines()]
