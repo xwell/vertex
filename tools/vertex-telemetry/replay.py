@@ -129,7 +129,7 @@ def run_worker(path, variant, deadline, worker_seconds=120):
     with path.open('rb') as source, tempfile.TemporaryFile(dir=path.parent) as output, tempfile.TemporaryFile(dir=path.parent) as errors:
         # Node 24 otherwise chooses ~1 MiB semi-spaces under the 512 MiB cgroup,
         # causing excessive GC at CPUQuota=20%; keep a bounded, explicit nursery.
-        process = subprocess.Popen(['/usr/bin/node', '--jitless', '--max-old-space-size=128',
+        process = subprocess.Popen(['node', '--jitless', '--max-old-space-size=128',
             '--max-semi-space-size=16', str(Path(__file__).with_name('replay.cjs')), '--variant', variant],
             stdin=source, stdout=output, stderr=errors)
         try:

@@ -19,7 +19,7 @@ class ReplayIntrinsicTests(unittest.TestCase):
 
     def worker(self, variant, *flags):
         return json.loads(subprocess.check_output([
-            '/usr/bin/node', '--jitless', '--max-old-space-size=128', '--max-semi-space-size=16',
+            'node', '--jitless', '--max-old-space-size=128', '--max-semi-space-size=16',
             str(Path(__file__).with_name('replay.cjs')), '--variant', variant, *flags],
             input=self.path.read_bytes(), stderr=subprocess.PIPE, timeout=15))
 

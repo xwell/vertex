@@ -102,7 +102,7 @@ class ReplayRuntimeTests(unittest.TestCase):
     def test_chunked_unicode_input_matches_regular_file(self):
         path = self.input_file()
         text = path.read_text()
-        command = ['/usr/bin/node', '--jitless', '--max-old-space-size=128',
+        command = ['node', '--jitless', '--max-old-space-size=128',
                    str(Path(__file__).with_name('replay.cjs')), '--variant', 'baseline']
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             data = text.encode()
