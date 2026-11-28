@@ -14,6 +14,8 @@ function setup (response = { statusCode: 200, body: feed }) {
   const cache = new Map();
   const writes = [];
   const requests = [];
+  const deadlines = [];
+  const waits = [];
   const logger = createLogger();
   const redis = {
     get: async key => cache.get(key),
@@ -26,16 +28,19 @@ function setup (response = { statusCode: 200, body: feed }) {
   const rss = loadModule('app/libs/rss.js', {
     './util': {
       promisify,
-      requestPromise: async options => {
+      sleep: async ms => { waits.push(ms); },
+      requestPromise: async (options, usePuppeteer, deadline) => {
         requests.push(options);
-        if (response instanceof Error) throw response;
-        return response;
+        deadlines.push(deadline.timeoutMs);
+        const result = Array.isArray(response) ? response[requests.length - 1] : response;
+        if (result instanceof Error) throw result;
+        return result;
       }
     },
     './redis': redis,
     './logger': logger
   });
-  return { rss, cache, writes, requests, logger };
+  return { rss, cache, writes, requests, deadlines, waits, logger };
 }
 
 test('valid RSS is parsed and cached; a cache hit makes no network request', async () => {
@@ -56,6 +61,51 @@ test('HTTP failures reject instead of becoming empty success and are never cache
     await assert.rejects(rss.getTorrents('https://tracker.test/rss'), new RegExp(`HTTP ${statusCode}`));
     assert.equal(writes.length, 0);
   }
+});
+
+test('truncated RSS retries a fresh request and only caches the recovered feed', async () => {
+  const { rss, writes, requests, deadlines, waits } = setup([
+    { statusCode: 200, body: '<rss><channel><item>' },
+    { statusCode: 200, body: feed }
+  ]);
+  assert.equal((await rss.getTorrents('https://tracker.test/rss')).length, 1);
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0], requests[1]);
+  assert.ok(deadlines.every(ms => ms > 0 && ms <= 120000));
+  assert.deepEqual(waits, [5000]);
+  assert.deepEqual(writes.map(write => write.value), [feed]);
+});
+
+test('exhausted RSS retries still reject; response text is not exposed', async () => {
+  const { rss, writes, requests, waits, logger } = setup({ statusCode: 200, body: '<rss><private-secret></rss>' });
+  await assert.rejects(rss.getTorrents('https://tracker.test/rss'), { code: 'RSS_TRUNCATED_RESPONSE' });
+  assert.equal(requests.length, 3);
+  assert.deepEqual(waits, [5000, 10000]);
+  assert.equal(writes.length, 0);
+  assert.ok(!JSON.stringify(logger.entries).includes('private-secret'));
+});
+
+test('auth failure, rate limiting and server Retry-After do not add retry traffic', async () => {
+  for (const response of [{ statusCode: 401 }, { statusCode: 403 }, { statusCode: 429 },
+    { statusCode: 503, headers: { 'retry-after': '120' } }]) {
+    const { rss, requests, waits } = setup(response);
+    await assert.rejects(rss.getTorrents('https://tracker.test/rss'));
+    assert.equal(requests.length, 1);
+    assert.deepEqual(waits, []);
+  }
+});
+
+test('an attempt near the read deadline cannot start another request', async () => {
+  let now = 0;
+  const { retryRead } = loadModule('app/libs/rss-read-retry.js', { perf_hooks: { performance: { now: () => now } } });
+  const failure = Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
+  const attempts = [];
+  await assert.rejects(retryRead(async ({ timeoutMs }) => {
+    attempts.push(timeoutMs);
+    now += 114000;
+    throw failure;
+  }, async ms => { now += ms + 1000; }), failure);
+  assert.deepEqual(attempts, [120000]);
 });
 
 test('invalid, non-RSS and empty responses are not cached', async () => {

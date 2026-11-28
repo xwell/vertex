@@ -7,6 +7,7 @@ const bencode = require('bencode');
 const util = require('./util');
 const redis = require('./redis');
 const logger = require('./logger');
+const { checkStatus, markRetryable, retryRead } = require('./rss-read-retry');
 
 const parseXml = util.promisify(parser);
 
@@ -37,8 +38,7 @@ const parseSizeText = function (sizeText) {
   return parseFloat(match[1]) * map[match[2].toLowerCase()];
 };
 
-const _parseRssContent = async function (body) {
-  const feed = await parseXml(body);
+const _validateRssContent = function (feed) {
   const channel = feed?.rss?.channel?.[0];
   if (!channel || typeof channel !== 'object') {
     throw new Error('RSS响应缺少有效的 channel');
@@ -56,7 +56,7 @@ const _getRssContent = async function (rssUrl, suffix = true) {
   const cache = await redis.get(cacheKey);
   if (cache) {
     try {
-      const feed = await _parseRssContent(cache);
+      const feed = _validateRssContent(await parseXml(cache));
       logger.debug(host, `RSS源获取完成: 缓存命中, 耗时=${Date.now() - startTime}ms`);
       return feed;
     } catch (error) {
@@ -66,41 +66,43 @@ const _getRssContent = async function (rssUrl, suffix = true) {
     }
   }
 
-  let url = rssUrl;
-  const isPig = rssUrl.includes('https://piggo.me/');
-  const isKamept = rssUrl.includes('https://kamept.com/');
-  if (suffix && !isPig) {
-    if (isKamept) {
-      const randomNum = Math.floor(Math.random() * 100000000);
-      url += '&' + randomNum;
-    } else {
-      url += (rssUrl.indexOf('?') === -1 ? '?' : '&') + '____=' + Math.random();
-    }
-  }
-  let res;
-  if (rssUrl.includes('https://pt.soulvoice.club/') && global.runningSite?.SoulVoice) {
-    res = await util.requestPromise({
-      url,
-      headers: {
-        cookie: global.runningSite.SoulVoice.cookie
+  const { feed, body } = await retryRead(async deadline => {
+    let url = rssUrl;
+    if (suffix && !rssUrl.includes('https://piggo.me/')) {
+      if (rssUrl.includes('https://kamept.com/')) {
+        url += '&' + Math.floor(Math.random() * 100000000);
+      } else {
+        url += (rssUrl.indexOf('?') === -1 ? '?' : '&') + '____=' + Math.random();
       }
-    }, true);
-  } else {
-    res = await util.requestPromise(url, true);
-  }
-  if (res.statusCode < 200 || res.statusCode >= 300) {
-    throw new Error(`RSS请求失败: HTTP ${res.statusCode}`);
-  }
-  let body = res.body;
-  if (typeof body !== 'string' || !body.trim()) {
-    throw new Error('RSS响应内容为空或不是文本');
-  }
-  if (body.indexOf('xml-viewer-style') !== -1) {
-    const match = body.match(/<rss\b[\s\S]*<\/rss>/i);
-    if (!match) throw new Error('RSS展示页面中未找到 RSS 内容');
-    body = '<?xml version="1.0" encoding="utf-8"?>\n' + match[0];
-  }
-  const feed = await _parseRssContent(body);
+    }
+    const options = rssUrl.includes('https://pt.soulvoice.club/') && global.runningSite?.SoulVoice
+      ? { url, headers: { cookie: global.runningSite.SoulVoice.cookie } }
+      : url;
+    const res = await util.requestPromise(options, true, deadline);
+    checkStatus(res, 'RSS请求失败');
+    let body = res.body;
+    if (typeof body !== 'string' || !body.trim()) {
+      throw new Error('RSS响应内容为空或不是文本');
+    }
+    const isHttp = Number.isInteger(res.statusCode); // A Puppeteer fallback has already waited for the page.
+    if (body.includes('xml-viewer-style')) {
+      const match = body.match(/<rss\b[\s\S]*<\/rss>/i);
+      if (!match) {
+        const error = new Error('RSS展示页面中未找到 RSS 内容');
+        throw isHttp && /<rss\b/i.test(body) ? markRetryable(error) : error;
+      }
+      body = '<?xml version="1.0" encoding="utf-8"?>\n' + match[0];
+    }
+    let parsed;
+    try {
+      parsed = await parseXml(body);
+    } catch (error) {
+      // Parser errors may quote response content; keep that out of logs.
+      const invalid = new Error('RSS XML 解析失败');
+      throw isHttp && /^\s*(?:<\?xml[^>]*\?>\s*)?<rss\b/i.test(body) ? markRetryable(invalid) : invalid;
+    }
+    return { feed: _validateRssContent(parsed), body };
+  }, util.sleep);
   // 保留站点专用间隔；展示格式本身不应导致额外的 310 秒缓存。
   let cacheTime = ['lemon', 'hhanclub'].some(item => host.indexOf(item) !== -1) ? 150 : 40;
   if (host.indexOf('sharkpt') !== -1) {

@@ -1,4 +1,5 @@
 const rss = require('../libs/rss');
+const { checkStatus, markRetryable, retryRead } = require('../libs/rss-read-retry');
 const util = require('../libs/util');
 const logger = require('../libs/logger');
 const redis = require('../libs/redis');
@@ -188,25 +189,28 @@ class Rss {
     return a + b;
   };
 
-  async _downloadTorrent(url, _hash) {
+  async _downloadTorrent (url, _hash) {
     if (_hash && fs.existsSync(path.join(__dirname, '../../torrents', _hash + '.torrent'))) {
       return { hash: _hash, filepath: path.join(__dirname, '../../torrents', _hash + '.torrent') };
     }
-    const res = await util.requestPromise({
-      url: this._normalizeTorrentUrl(url),
-      method: 'GET',
-      encoding: null,
-      headers: {
-        cookie: this.cookie
+    const requestUrl = this._normalizeTorrentUrl(url);
+    const { buffer, torrent } = await retryRead(async deadline => {
+      const res = await util.requestPromise({
+        url: requestUrl,
+        method: 'GET',
+        encoding: null,
+        headers: { cookie: this.cookie }
+      }, false, deadline);
+      checkStatus(res, '下载种子文件失败');
+      const buffer = Buffer.from(res.body || '', 'utf-8');
+      if (buffer[0] !== 100) throw new Error('下载种子文件失败: 响应不是种子字典');
+      try {
+        return { buffer, torrent: bencode.decode(buffer) };
+      } catch (error) {
+        const invalid = new Error('下载种子文件失败: 无法解码种子字典');
+        throw /^Invalid data: Missing delimiter/.test(error.message) ? markRetryable(invalid) : invalid;
       }
-    });
-    const buffer = Buffer.from(res.body, 'utf-8');
-    if (res.statusCode < 200 || res.statusCode >= 300 || buffer[0] !== 100) {
-      const contentType = res.headers['content-type'] || '';
-      const bodyPrefix = buffer.slice(0, 80).toString('utf8').replace(/[\r\n\t]+/g, ' ');
-      throw new Error(`下载种子文件失败: 状态码 ${res.statusCode}, Content-Type ${contentType}, 响应前缀 ${bodyPrefix}`);
-    }
-    const torrent = bencode.decode(buffer);
+    }, util.sleep, [2000, 2000]);
     const size = torrent.info.length || torrent.info.files.map(i => i.length).reduce(this._getSum, 0);
     const fsHash = crypto.createHash('sha1');
     fsHash.update(bencode.encode(torrent.info));
