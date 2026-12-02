@@ -132,6 +132,26 @@
         return { connected: t.leecher ?? raw.num_leechs, swarm: t.totalLeecher ?? raw.num_incomplete,
             tags: t.tags ?? raw.tags, dlLimit: raw.dl_limit, upLimit: raw.up_limit };
     }
+    // Sparse positive counter deltas, not instantaneous speed. Charge a boundary-crossing delta in full;
+    // never infer low upload from an unknown fraction. Both BHS windows align with the 20s buckets.
+    function slowUploadMeans(r, uploaded, at, period, recent) {
+        let w = r.uploadWindow;
+        if (uploaded > r.up) {
+            if (!w) w = r.uploadWindow = { base:r.up, bins:[] };
+            const width = Math.max(20, Math.ceil(period/360)), end = Math.ceil(at/width)*width;
+            const last = w.bins[w.bins.length-1];
+            if (last && last[0] === end) last[1] = uploaded;
+            else w.bins.push([end,uploaded]); // <=361 occupied bins, no allocation for an idle torrent
+        }
+        if (!w) return [0,0];
+        while (w.bins.length && w.bins[0][0] <= at-period) w.base = w.bins.shift()[1];
+        if (!w.bins.length) { delete r.uploadWindow; return [0,0]; }
+        let recentBase = w.base;
+        for (let i=w.bins.length-1; i>=0; i--) {
+            if (w.bins[i][0] <= at-recent) { recentBase = w.bins[i][1]; break; }
+        }
+        return [(uploaded-w.base)/period,(uploaded-recentBase)/recent];
+    }
     function slowEvidence(t, stats, at, fresh, safe, shares, cfg, excludes) {
         const f = slowFields(t), period = cfg.observedSeconds, recent = cfg.recentSeconds;
         const nn = n => Number.isFinite(n) && n >= 0;
@@ -153,6 +173,7 @@
             r = stats.slow = { name:t.name,path:t.savePath,size:t.size,category:t.category,tags:f.tags,shared:shares>0,
                 points:[],highSeconds:0,quiet:0,at,high,zero:false };
         }
+        const uploadMeans = cfg.strictUploadWindows ? slowUploadMeans(r,t.uploaded,at,period,recent) : null;
         const gap = at-r.at, zero = t.downloadSpeed === 0 && t.uploadSpeed === 0;
         // Only adjacent, fresh observations of newly completed bytes are proof of progress. No ETA from retries or a speed gauge.
         if (cfg.verifiedFinishGraceSeconds != null && gap > 0 && t.completed > r.done) r.lastAdvanceAt = at;
@@ -167,7 +188,9 @@
         if (observed >= period) {
             let i = points.length-1; while (i>0 && points[i][0]>at-recent) i--;
             const p = points[i], rate = (a,b) => Math.max(r.down-a[2],r.done-a[3])/b;
-            const recentDown=rate(p,recent), down=rate(base,period), up=(r.up-base[1])/period, recentUp=(r.up-p[1])/recent;
+            const recentDown=rate(p,recent), down=rate(base,period);
+            const [up,recentUp] = uploadMeans || [(r.up-base[1])/period,(r.up-p[1])/recent];
+            const uploadProtected = uploadMeans ? up >= uc || recentUp >= uc : up > uc || recentUp > uc;
             const remaining = t.size-t.completed;
             let nearFinish;
             if (cfg.verifiedFinishGraceSeconds == null) {
@@ -183,8 +206,8 @@
                     verifiedEtaSeconds:eta, graceSeconds:cfg.verifiedFinishGraceSeconds };
             }
             why = high || r.highSeconds-base[4] > period*0.10 ? 'demand' :
-                t.uploadSpeed > 2*uc || t.downloadSpeed > 2*dc || up > uc || down > dc ||
-                recentUp > uc || recentDown > dc ? 'traffic' : nearFinish ? 'near-finish' :
+                t.uploadSpeed > 2*uc || t.downloadSpeed > 2*dc || uploadProtected || down > dc ||
+                recentDown > dc ? 'traffic' : nearFinish ? 'near-finish' :
                 at-t.addedTime < cfg.minAgeSeconds ? 'age' : 'qualified';
         }
         return { status:why, observedSeconds:Math.min(period,observed), quietSeconds:r.quiet, connected:f.connected, swarm:f.swarm,
@@ -590,7 +613,8 @@
             maxEvidenceGapSeconds: 90, maxResumeGapSeconds: 900 },
         guardedDispatch: false, capacityWarning: false,
         slowPartial: { enabled:false, minAgeSeconds:172800, observedSeconds:21600, recentSeconds:900,
-            maxGapSeconds:90, downloadKiB:64, uploadKiB:16, maxLeechers:3, intervalSeconds:1800, verifiedFinishGraceSeconds:null },
+            maxGapSeconds:90, downloadKiB:64, uploadKiB:16, maxLeechers:3, intervalSeconds:1800, verifiedFinishGraceSeconds:null,
+            strictUploadWindows:false },
         // v15 默认关闭；启用 profile 的两个主要可调项：300颗进入、最低做种15小时。
         inventoryRetirement: { enabled: false, maxCompleted: 300, resumeCompleted: 280,
             minSeedSeconds: 15 * 3600, coldSeconds: 24 * 3600,
@@ -931,7 +955,8 @@
             typeof config.guardedDispatch !== 'boolean' || typeof config.capacityWarning !== 'boolean' || typeof config.slowPartial.enabled !== 'boolean' ||
             (config.guardedDispatch && (!config.executionGuard.enabled || !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
             (config.slowPartial.enabled && (!config.guardedDispatch || !config.protection.respectCategoryRequirements ||
-                !Object.entries(config.slowPartial).every(([k,v]) => k === 'enabled' ||
+                typeof config.slowPartial.strictUploadWindows !== 'boolean' ||
+                !Object.entries(config.slowPartial).every(([k,v]) => k === 'enabled' || k === 'strictUploadWindows' ||
                     (k === 'verifiedFinishGraceSeconds' ? v === null || (Number.isSafeInteger(v) && v >= 60 && v <= 3600) :
                         Number.isSafeInteger(v) && v > 0)) ||
                 config.slowPartial.minAgeSeconds < 86400 || config.slowPartial.observedSeconds < 3600 || config.slowPartial.observedSeconds > 86400 ||
@@ -2521,7 +2546,8 @@
                     actionCadenceSeconds: Math.max(pc.actionIntervalSeconds, cadence) },
 
                 ...(config.slowPartial.enabled ? {slowPartial:{counts:slowCounts,longestObservedSeconds:slowLongest,
-                    requiredSeconds:config.slowPartial.observedSeconds}} : {}),
+                    requiredSeconds:config.slowPartial.observedSeconds, ...(config.slowPartial.strictUploadWindows ? {
+                        uploadMeanBelowKiB:config.slowPartial.uploadKiB, recentSeconds:config.slowPartial.recentSeconds } : {})}} : {}),
                 stalledCleanup: { enabled: stallConfig.enabled, tracked: stallStore ? stallStore.tasks.size : 0,
                     qualified: stalledQualifiedCount, eligible: stalledEligibleCount, watch: stalledWatch },
                 evaluationMs: Math.round((finished - started) * 1000) / 1000,
