@@ -154,6 +154,8 @@
                 points:[],highSeconds:0,quiet:0,at,high,zero:false };
         }
         const gap = at-r.at, zero = t.downloadSpeed === 0 && t.uploadSpeed === 0;
+        // Only adjacent, fresh observations of newly completed bytes are proof of progress. No ETA from retries or a speed gauge.
+        if (cfg.verifiedFinishGraceSeconds != null && gap > 0 && t.completed > r.done) r.lastAdvanceAt = at;
         r.highSeconds += high || r.high ? gap : 0;
         r.quiet = zero && r.zero && t.completed === r.done && t.downloaded === r.down && t.uploaded === r.up ? r.quiet + gap : 0;
         r.at=at; r.high=high; r.zero=zero; r.up=t.uploaded; r.down=t.downloaded; r.done=t.completed; r.progress=t.progress;
@@ -161,18 +163,32 @@
         if (!points.length || at-points[points.length-1][0] >= 120) points.push([at,r.up,r.down,r.done,r.highSeconds]);
         while (points.length > 1 && points[1][0] <= at-period) points.shift();
         const base = points[0], observed = at-base[0];
-        let why = 'observing';
+        let why = 'observing', evidence;
         if (observed >= period) {
             let i = points.length-1; while (i>0 && points[i][0]>at-recent) i--;
             const p = points[i], rate = (a,b) => Math.max(r.down-a[2],r.done-a[3])/b;
-            const recentDown=rate(p,recent), down=rate(base,period), up=(r.up-base[1])/period;
+            const recentDown=rate(p,recent), down=rate(base,period), up=(r.up-base[1])/period, recentUp=(r.up-p[1])/recent;
+            const remaining = t.size-t.completed;
+            let nearFinish;
+            if (cfg.verifiedFinishGraceSeconds == null) {
+                nearFinish = (t.progress >= 0.98 && r.quiet < 86400) || remaining <= Math.max(t.downloadSpeed,recentDown)*86400;
+            } else {
+                // Slow partials only. The checkpoint may precede the 15min boundary: divide by its real span, not 900.
+                const recentCompletedBps = (r.done-p[3])/(at-p[0]);
+                const advanceAge = Number.isFinite(r.lastAdvanceAt) ? at-r.lastAdvanceAt : null;
+                const eta = recentCompletedBps > 0 && advanceAge !== null && advanceAge <= 120 ? remaining/recentCompletedBps : null;
+                nearFinish = eta !== null && eta <= cfg.verifiedFinishGraceSeconds;
+                evidence = { progress:t.progress, remainingBytes:remaining, uploadBps:up, downloadBps:down,
+                    recentUploadBps:recentUp, recentDownloadBps:recentDown, recentCompletedBps, secondsSinceAdvance:advanceAge,
+                    verifiedEtaSeconds:eta, graceSeconds:cfg.verifiedFinishGraceSeconds };
+            }
             why = high || r.highSeconds-base[4] > period*0.10 ? 'demand' :
                 t.uploadSpeed > 2*uc || t.downloadSpeed > 2*dc || up > uc || down > dc ||
-                (r.up-p[1])/recent > uc || recentDown > dc ? 'traffic' :
-                (t.progress >= 0.98 && r.quiet < 86400) || t.size-t.completed <= Math.max(t.downloadSpeed,recentDown)*86400 ? 'near-finish' :
+                recentUp > uc || recentDown > dc ? 'traffic' : nearFinish ? 'near-finish' :
                 at-t.addedTime < cfg.minAgeSeconds ? 'age' : 'qualified';
         }
-        return { status:why, observedSeconds:Math.min(period,observed), quietSeconds:r.quiet, connected:f.connected, swarm:f.swarm, shared:shares>0 };
+        return { status:why, observedSeconds:Math.min(period,observed), quietSeconds:r.quiet, connected:f.connected, swarm:f.swarm,
+            shared:shares>0, ...(evidence ? { finishEvidence:evidence } : {}) };
     }
 
     // 仅对计划返回 true 的任务复核；库存低频发放额外 O(n) 检查数量/保留同伴，不查询 qB、不写逐种拒绝日志。
@@ -574,7 +590,7 @@
             maxEvidenceGapSeconds: 90, maxResumeGapSeconds: 900 },
         guardedDispatch: false, capacityWarning: false,
         slowPartial: { enabled:false, minAgeSeconds:172800, observedSeconds:21600, recentSeconds:900,
-            maxGapSeconds:90, downloadKiB:64, uploadKiB:16, maxLeechers:3, intervalSeconds:1800 },
+            maxGapSeconds:90, downloadKiB:64, uploadKiB:16, maxLeechers:3, intervalSeconds:1800, verifiedFinishGraceSeconds:null },
         // v15 默认关闭；启用 profile 的两个主要可调项：300颗进入、最低做种15小时。
         inventoryRetirement: { enabled: false, maxCompleted: 300, resumeCompleted: 280,
             minSeedSeconds: 15 * 3600, coldSeconds: 24 * 3600,
@@ -915,7 +931,9 @@
             typeof config.guardedDispatch !== 'boolean' || typeof config.capacityWarning !== 'boolean' || typeof config.slowPartial.enabled !== 'boolean' ||
             (config.guardedDispatch && (!config.executionGuard.enabled || !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
             (config.slowPartial.enabled && (!config.guardedDispatch || !config.protection.respectCategoryRequirements ||
-                !Object.entries(config.slowPartial).every(([k,v]) => k === 'enabled' || (Number.isSafeInteger(v) && v > 0)) ||
+                !Object.entries(config.slowPartial).every(([k,v]) => k === 'enabled' ||
+                    (k === 'verifiedFinishGraceSeconds' ? v === null || (Number.isSafeInteger(v) && v >= 60 && v <= 3600) :
+                        Number.isSafeInteger(v) && v > 0)) ||
                 config.slowPartial.minAgeSeconds < 86400 || config.slowPartial.observedSeconds < 3600 || config.slowPartial.observedSeconds > 86400 ||
                 config.slowPartial.recentSeconds < 120 || config.slowPartial.recentSeconds > config.slowPartial.observedSeconds ||
                 config.slowPartial.maxGapSeconds > 90 || config.slowPartial.intervalSeconds < 300)) ||
