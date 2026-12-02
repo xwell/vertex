@@ -205,6 +205,45 @@ def deletion_cases(db, actions, logs):
     return cases
 
 
+def capacity_shadow(db, cid, events, end):
+    """Group actual low-capacity returns; bound exposure of a hypothetical 180s BHS RSS hold. No writes."""
+    episodes = []
+    critical = []
+    for e in events:  # caller supplies natural order
+        if e['kind'] != 'policy-returned' or e['ts'] > end:
+            continue
+        p = e['payload']; reason = (p.get('candidate') or {}).get('reason'); t = e['ts']
+        key = (p.get('runtimeId'), p.get('ruleId'))
+        if reason == 'space-critical':
+            critical.append((t, key))
+        slot, plan = p.get('recoveryGroupFallback') or {}, p.get('reclaimPlanning') or {}
+        if not (reason == 'space-low' and p.get('mode') == 'delete' and number(p.get('freeGiB')) and
+                number(p.get('triggerGiB')) and 0 <= p['freeGiB'] < p['triggerGiB'] and slot.get('trendReady') is True and
+                slot.get('insufficientDirect') is True and plan.get('eligibleGroups') == 0):
+            continue
+        if episodes and episodes[-1][2] == key and t - episodes[-1][1] <= 180:
+            episodes[-1][1] = t; episodes[-1][3] += 1
+        else:
+            episodes.append([t, t, key, 1])
+    inside, touched = set(), set()
+    for a, b, _, _count in episodes:
+        until = min(b + 180, end)
+        for minute in range(int(a//60)*60, math.ceil(until/60)*60, 60):
+            touched.add(minute)
+            if a <= minute and minute+60 <= until:
+                inside.add(minute)
+    bounds = None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='rss_minutes'").fetchone():
+        bounds = [0, 0]
+        if touched:
+            for m, n in db.execute("SELECT minute,sum(count) FROM rss_minutes WHERE client_id=? AND stage='result' AND outcome='accepted' AND minute BETWEEN ? AND ? GROUP BY minute", (cid, min(touched), max(touched))):
+                bounds[0] += n if m in inside else 0; bounds[1] += n if m in touched else 0
+    return {'signals': sum(v[3] for v in episodes), 'episodes': len(episodes),
+            'followedByCritical': sum(any(key == k and a <= t < b + 180 for t,k in critical) for a,b,key,_ in episodes),
+            'openAtEnd': sum(b+180 > end for _,b,_,_ in episodes), 'rssAcceptedExposureBounds': bounds,
+            'note': '仅记录；RSS 数为假设暂缓期间已接受添加的分钟边界估计，不是节省空间、可避免的紧急动作或丢种数。'}
+
+
 def make_report(db, hours=24, now=None):
     now = now or time.time()
     first = db.execute('SELECT min(ts) FROM polls WHERE ok=1').fetchone()[0]
@@ -282,6 +321,7 @@ def make_report(db, hours=24, now=None):
                    'guardBlocks': dict(sum((collections.Counter(w.get('guardBlocks', {})) for w in windows), collections.Counter())),
                    'functionTiming': aggregate_function_timing(logs),
                    'planningStatistics': aggregate_planning(logs),
+                   'capacityWarning': capacity_shadow(db, cid, events, now),
                    'policyCoreTiming': {
                        'evaluations': sum(w.get('evaluations', 0) for w in windows),
                        'meanMs': (sum(w.get('evaluationMsTotal', 0) for w in windows) /
@@ -339,6 +379,10 @@ def render_html(report):
             ('函数调用数 / 缓存命中', f"{c['functionTiming']['calls']} / {c['functionTiming']['cacheCalls']}"),
             ('函数平均 / p95 桶上界 / 最大 ms',
              f"{c['functionTiming']['meanMs']} / {c['functionTiming']['p95UpperBoundMs']} / {c['functionTiming']['maxMs']}")]
+        warning = c.get('capacityWarning')
+        if warning:
+            metrics.append(('回收不及净写入预警 / 随后紧急回收（段）', f"{warning['episodes']} / {warning['followedByCritical']}"))
+            metrics.append(('若暂缓 RSS 180 秒：涉及添加数范围（未执行）', warning['rssAcceptedExposureBounds']))
         table = ''.join('<tr><th>' + cell(k) + '</th><td>' + cell(v) + '</td></tr>' for k, v in metrics)
         hours = ''.join('<tr><td>' + cell(dt.datetime.fromtimestamp(h['hour'], dt.timezone(dt.timedelta(hours=8))).strftime('%m-%d %H:00')) +
                         '</td><td>' + cell(round(h['uploadGiB'] or 0, 2)) + '</td><td>' + cell(round(h['paidDownloadGiB'] or 0, 2)) +

@@ -2,6 +2,7 @@ const { TaskQueue } = require('../redis');
 const logger = require('../logger');
 const redis = require('../redis');
 const trackerSync = require('../tracker-sync');
+const bufferDelete = require('../buffer-delete-action');
 const maindataGuard = require('../maindata-request-guard');
 const maindataDiagnostics = require('../maindata-request-diagnostics');
 
@@ -443,7 +444,8 @@ class ClientTaskQueue {
 
       guardedMaindata = action === 'getMaindata' && maindataGuard.enabled(client);
       taskClient = client;
-      lockToken = { action, startTime: Date.now(), control: action === 'trackerSync' || guardedMaindata ? trackerSync.createControl() : null };
+      const guardedDelete = action === 'autoDelete' && bufferDelete.enabled(client);
+      lockToken = { action, startTime: Date.now(), control: action === 'trackerSync' || guardedMaindata || guardedDelete ? trackerSync.createControl() : null };
       this.activeClientTasks.set(clientId, lockToken);
 
       logger.debug(`开始执行客户端任务: ${client.alias}, 动作: ${action}`);
@@ -464,7 +466,7 @@ class ClientTaskQueue {
             return await this.executeGetMaindata(client, guardedMaindata ? { timeoutMs, signal: lockToken.control,
               diagnosticQueue } : undefined);
           case 'autoDelete':
-            return await this.executeAutoDelete(client, params);
+            return await this.executeAutoDelete(client, params, lockToken.control);
           case 'trackerSync':
             return await this.executeTrackerSync(client, lockToken.control);
           case 'autoReannounce':
@@ -587,13 +589,13 @@ class ClientTaskQueue {
     }
   }
 
-  async executeAutoDelete(client, params) {
+  async executeAutoDelete(client, params, signal) {
     if (!client.autoDelete) {
       return;
     }
 
     logger.debug(`执行自动删种: ${client.alias}`);
-    return await client.autoDelete();
+    return await client.autoDelete(signal);
   }
 
   async executeTrackerSync(client, signal) {

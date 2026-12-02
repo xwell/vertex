@@ -9,6 +9,7 @@ const cron = require('node-cron');
 const Push = require('./Push');
 const ClientTaskQueue = require('../libs/queues/ClientTaskQueue');
 const trackerSync = require('../libs/tracker-sync');
+const bufferDelete = require('../libs/buffer-delete-action');
 const maindataGuard = require('../libs/maindata-request-guard');
 const bandwidth = require('../libs/bandwidth');
 const rssAllocator = require('../libs/rss-allocator');
@@ -271,10 +272,11 @@ class Client {
     return fit;
   }
 
-  _fitDeleteRule(_rule, torrent, fitTimeJob) {
+  _fitDeleteRule(_rule, torrent, fitTimeJob, registerDeletePermit) {
     if (!this._hasRuleSnapshot()) return this._skipRuleSnapshot(_rule);
     const rule = { ..._rule };
     const maindata = { ...this.maindata };
+    if (registerDeletePermit) maindata.registerDeletePermit = registerDeletePermit;
     maindata.ruleId = rule.id;
     maindata.deleteRuleExecutionId = this.deleteRuleExecutionId;
     let fit;
@@ -618,7 +620,42 @@ class Client {
     }
   }
 
-  async autoDelete() {
+  async _dispatchBufferDelete(rule, torrent, permit, signal) {
+    let action;
+    const audit = (outcome, code) => logger.info('BUFFER_DELETE_ACTION ' + JSON.stringify({ clientId: this.id, ruleId: rule.id,
+      eventId: permit?.eventId, hash: torrent.hash, time: Date.now() / 1000, phase: action?.phase || 'selection', outcome, code }));
+    try {
+      action = bufferDelete.create(this, rule, torrent, permit, signal);
+      await this.client.reannounceTorrent(this.clientUrl, this.cookie, torrent.hash, action);
+      logger.info('下载器', this.alias, '重新汇报种子成功:', torrent.name);
+      Promise.resolve().then(() => this.ntf.reannounceTorrent(this._client, torrent)).catch(() => audit('notify-failed'));
+      action.check();
+      await util.sleep(2000);
+      action.check();
+      await this.client.deleteTorrent(this.clientUrl, this.cookie, torrent.hash, action.deleteFiles, action);
+    } catch (error) {
+      if (action?.mutation) action.hold();
+      audit(action?.mutation ? 'uncertain' : 'skipped', error.code || 'request-failed');
+      return;
+    }
+    action.hold(); // no other rule may act on a pre-ack snapshot of the same target
+    audit('accepted');
+    logger.info('下载器', this.alias, '删除种子成功:', torrent.name, rule.alias);
+    try {
+      await util.runRecord('update torrents set size = ?, tracker = ?, upload = ?, download = ?, delete_time = ?, record_note = ? where hash = ?',
+        [torrent.size, torrent.tracker, torrent.uploaded, torrent.downloaded, moment().unix(), `删种规则: ${rule.alias}`, torrent.hash]);
+      await util.runRecord('insert into torrent_flow (hash, upload, download, time) values (?, ?, ?, ?)',
+        [torrent.hash, torrent.uploaded, torrent.downloaded, moment().unix()]);
+    } catch (_) { audit('record-failed'); }
+    try { await this.ntf.deleteTorrent(this._client, torrent, rule, action.deleteFiles); } catch (_) { audit('notify-failed'); }
+    return action.deleteFiles;
+  };
+
+  async autoDelete(signal) {
+    if (bufferDelete.enabled(this)) {
+      signal = signal || trackerSync.createControl();
+      bufferDelete.reconcile(this);
+    }
     if (!this._hasRuleSnapshot()) return this._skipRuleSnapshot();
     if (this.maindata.torrents.length === 0) return;
     this.deleteRuleExecutionId++;
@@ -659,7 +696,9 @@ class Client {
       rule.deleteNum = rule.deleteNum || 1;
       let deletedNum = 0;
       for (const torrent of torrents) {
+        if (signal?.aborted) return;
         if (!this._hasRuleSnapshot()) return this._skipRuleSnapshot();
+        if (this.bufferDeletePending?.has(torrent.hash)) continue;
         if (rejectDeleteHash[torrent.hash]) {
           continue;
         }
@@ -675,11 +714,20 @@ class Client {
           logger.debug('规则', rule.alias, ', 种子', torrent.name, '已暂停或限速', '跳过');
           continue;
         }
-        if (this._fitDeleteRule(rule, torrent)) {
+        const guarded = rule.guardedBufferDelete === true;
+        if (guarded && (!signal || this._client.type !== 'qBittorrent')) continue;
+        let permit;
+        if (this._fitDeleteRule(rule, torrent, false, guarded ? value => { permit = value; } : undefined)) {
           deletedNum += 1;
+          if (guarded) {
+            if (await this._dispatchBufferDelete(_rule, torrent, permit, signal) !== true) return;
+            deletedTorrentHash.push(torrent.hash);
+            continue;
+          }
           await this.reannounceTorrent(torrent);
           logger.info(torrent.name, '重新汇报完毕, 等待 2s');
           await util.sleep(2000);
+          if (signal?.aborted) return;
           if (!this._hasRuleSnapshot()) return this._skipRuleSnapshot();
           logger.info(torrent.name, '等待 2s 完毕, 执行删种');
           await util.runRecord('update torrents set size = ?, tracker = ?, upload = ?, download = ?, delete_time = ?, record_note = ? where hash = ?',

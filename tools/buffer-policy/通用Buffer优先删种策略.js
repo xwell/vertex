@@ -28,7 +28,7 @@
 
     // 只在本规则实际向 Vertex 返回 true 时记录一次；候选/计划不等于执行成功。
     // 每批次最多 maxDelete 个，不进入普通种子的逐种日志路径，不清空周期统计。
-    function recordExecutionReturn(allowed) {
+    function recordExecutionReturn(allowed, eventTime) {
         if (!state.loggingEnabled || typeof logger === 'undefined') return;
         const output = typeof logger.info === 'function' ? logger.info : logger.sc;
         if (typeof output !== 'function') return;
@@ -36,7 +36,18 @@
         if (allowed.reported.has(torrent.hash)) return;
         allowed.reported.add(torrent.hash);
         try {
-            const eventTime = Date.now() / 1000;
+            const current = state.latest, slot = current.recoveryGroupFallback;
+            if (state.capacityWarning && current.freeGiB < current.triggerGiB && slot && slot.insufficientDirect && slot.trendReady &&
+                current.reclaimPlanning.eligibleGroups === 0 && state.decision.find(c => c.hash === torrent.hash)?.reason === 'space-low') {
+                const previous = state.lastCapacityWarning;
+                state.lastCapacityWarning = eventTime;
+                if (previous === undefined || eventTime < previous || eventTime - previous > 180) {
+                    try { (logger.warn || output).call(logger, 'BUFFER_CAPACITY_WARNING ' + JSON.stringify({ clientId: maindata.clientId,
+                        ruleId: maindata.ruleId, time: eventTime, freeGiB: current.freeGiB, cadenceSeconds: slot.actionCadenceSeconds,
+                        maxSafeGiB: slot.maxSafeCompletedDirectEstimateGiB, estimatedConsumptionGiB: slot.consumptionPerSlotGiB,
+                        action: 'warning-only' })); } catch (_) { /* keep the authoritative return event */ }
+                }
+            }
             output.call(logger, 'BUFFER_POLICY_EVENT ' + JSON.stringify({
                 eventVersion: 1, kind: 'delete-returned',
                 eventId: [BUILD, maindata.clientId, maindata.ruleId, batch, torrent.hash, eventTime].join(':'),
@@ -115,10 +126,61 @@
     }
     // V22_ACTIVITY_HELPERS_END
 
+    // Partial-download evidence: sparse checkpoints, conservative boundary charging, never backfill from added time.
+    function slowFields(t) {
+        const raw = t.originProp || {};
+        return { connected: t.leecher ?? raw.num_leechs, swarm: t.totalLeecher ?? raw.num_incomplete,
+            tags: t.tags ?? raw.tags, dlLimit: raw.dl_limit, upLimit: raw.up_limit };
+    }
+    function slowEvidence(t, stats, at, fresh, safe, shares, cfg, excludes) {
+        const f = slowFields(t), period = cfg.observedSeconds, recent = cfg.recentSeconds;
+        const nn = n => Number.isFinite(n) && n >= 0;
+        const tagProtection = /(?:^|[|,;\s])(?:HR|H&R|rescue|\d+\s*H|R\d+(?:\.\d+)?)(?=$|[|,;\s])/i;
+        const uc = cfg.uploadKiB * 1024, dc = cfg.downloadKiB * 1024;
+        if (!safe || !fresh || !['stalledDL','downloading'].includes(t.state) || !Number.isInteger(shares) || shares < 0 ||
+            typeof t.category !== 'string' || typeof f.tags !== 'string' || tagProtection.test(t.category) || tagProtection.test(f.tags) ||
+            excludes.some(k => f.tags.toLowerCase().includes(k)) || ![t.uploadSpeed,t.downloadSpeed,t.completed].every(nn) ||
+            !(t.progress > 0 && t.progress < 1 && t.completed > 0 && t.completed < t.size) ||
+            ![f.connected,f.swarm].every(n => Number.isSafeInteger(n) && n >= 0) || ![f.dlLimit,f.upLimit].every(Number.isFinite) ||
+            (f.dlLimit > 0 && f.dlLimit <= dc) || (f.upLimit > 0 && f.upLimit <= uc)) {
+            delete stats.slow; return null;
+        }
+        const high = f.connected > cfg.maxLeechers || f.swarm > cfg.maxLeechers;
+        let r = stats.slow;
+        if (!r || at <= r.at || at-r.at > cfg.maxGapSeconds || r.name !== t.name || r.path !== t.savePath || r.size !== t.size ||
+            r.category !== t.category || r.tags !== f.tags || r.shared !== (shares > 0) || t.completed < r.done || t.progress < r.progress ||
+            t.uploaded < r.up || t.downloaded < r.down) {
+            r = stats.slow = { name:t.name,path:t.savePath,size:t.size,category:t.category,tags:f.tags,shared:shares>0,
+                points:[],highSeconds:0,quiet:0,at,high,zero:false };
+        }
+        const gap = at-r.at, zero = t.downloadSpeed === 0 && t.uploadSpeed === 0;
+        r.highSeconds += high || r.high ? gap : 0;
+        r.quiet = zero && r.zero && t.completed === r.done && t.downloaded === r.down && t.uploaded === r.up ? r.quiet + gap : 0;
+        r.at=at; r.high=high; r.zero=zero; r.up=t.uploaded; r.down=t.downloaded; r.done=t.completed; r.progress=t.progress;
+        const points = r.points;
+        if (!points.length || at-points[points.length-1][0] >= 120) points.push([at,r.up,r.down,r.done,r.highSeconds]);
+        while (points.length > 1 && points[1][0] <= at-period) points.shift();
+        const base = points[0], observed = at-base[0];
+        let why = 'observing';
+        if (observed >= period) {
+            let i = points.length-1; while (i>0 && points[i][0]>at-recent) i--;
+            const p = points[i], rate = (a,b) => Math.max(r.down-a[2],r.done-a[3])/b;
+            const recentDown=rate(p,recent), down=rate(base,period), up=(r.up-base[1])/period;
+            why = high || r.highSeconds-base[4] > period*0.10 ? 'demand' :
+                t.uploadSpeed > 2*uc || t.downloadSpeed > 2*dc || up > uc || down > dc ||
+                (r.up-p[1])/recent > uc || recentDown > dc ? 'traffic' :
+                (t.progress >= 0.98 && r.quiet < 86400) || t.size-t.completed <= Math.max(t.downloadSpeed,recentDown)*86400 ? 'near-finish' :
+                at-t.addedTime < cfg.minAgeSeconds ? 'age' : 'qualified';
+        }
+        return { status:why, observedSeconds:Math.min(period,observed), quietSeconds:r.quiet, connected:f.connected, swarm:f.swarm, shared:shares>0 };
+    }
+
     // 仅对计划返回 true 的任务复核；库存低频发放额外 O(n) 检查数量/保留同伴，不查询 qB、不写逐种拒绝日志。
     function returnAllowed(allowed, valid = true) {
         if (MODE !== 'delete' || !valid || !allowed.has(torrent.hash)) return false;
+        const eventTime = Date.now() / 1000;
         const guard = state.guardConfig;
+        if (state.guardedDispatch && (!guard.enabled || typeof maindata.registerDeletePermit !== 'function')) return false;
         state.lastReturnGuard = { enabled: Boolean(guard && guard.enabled), result: 'disabled' };
         if (guard && guard.enabled) {
             const at = Date.now() / 1000;
@@ -247,6 +309,19 @@
                     maindata.freeSpaceOnDisk < state.latest.triggerGiB * 1073741824 ||
                     state.latest.spacePressure || state.latest.ioPressure || state.latest.bandwidthPressure)
                     blocked = 'stalled-resource-priority';
+            }
+            if (!blocked && candidate.slowGuard) {
+                const g = candidate.slowGuard, f = slowFields(torrent);
+                const family = maindata.torrents.filter(t => t && t.name === identity.name && t.size === identity.size && t.savePath === identity.savePath);
+                if (age > guard.maxSnapshotAgeSeconds || !Number.isFinite(maindata.freeSpaceOnDisk) ||
+                    maindata.freeSpaceOnDisk < state.latest.triggerGiB * 1073741824 || state.latest.spacePressure || state.latest.ioPressure ||
+                    state.latest.bandwidthPressure || state.activeGroup || state.pendingSpace.size || at-state.lastSlowAt < g.interval ||
+                    !['stalledDL','downloading'].includes(torrent.state) || torrent.completed !== identity.completed ||
+                    torrent.uploaded !== identity.uploaded || torrent.downloaded !== identity.downloaded || torrent.uploadSpeed !== g.up || torrent.downloadSpeed !== g.down ||
+                    f.connected !== g.f.connected || f.swarm !== g.f.swarm || f.tags !== g.f.tags || f.dlLimit !== g.f.dlLimit || f.upLimit !== g.f.upLimit ||
+                    !Object.keys(g.resources).every(k => maindata[k] === g.resources[k]) ||
+                    !g.members || family.length !== g.members.size || family.some(t => !g.members.has(t.hash)) || new Set(family.map(t=>t.hash)).size !== family.length)
+                    blocked = 'slow-evidence-changed';
             }
             // v12：确认与保护都使用同一份新鲜计数证据；低迷全局中的相对份额不能单独否决。
             const returnGuard = candidate && candidate.lowReturnGuard;
@@ -389,7 +464,14 @@
                 allowed.delete(torrent.hash);
                 return false;
             }
+            if (state.guardedDispatch) {
+                if (degraded || !candidate.storage.known || typeof candidate.storage.deleteFilesPlanned !== 'boolean') return false;
+                maindata.registerDeletePermit({ eventId: [BUILD,maindata.clientId,maindata.ruleId,batch,torrent.hash,eventTime].join(':'),
+                    hash:torrent.hash, reason:candidate.reason, sampleTime:state.latest.sampleTime,
+                    maxAgeSeconds:guard.maxSnapshotAgeSeconds, deleteFilesPlanned:candidate.storage.deleteFilesPlanned });
+            }
             if (!allowed.reported || !allowed.reported.has(torrent.hash)) {
+                if (candidate.slowGuard) state.lastSlowAt = at;
                 state.window.guardPassedReturns++;
                 state.window.guardDegradedCriticalReturns += degraded ? 1 : 0;
                 if (space) state.pendingSpace.set(torrent.hash, { at, batch });
@@ -425,7 +507,7 @@
             }
         }
         returnedTrue = true;
-        recordExecutionReturn(allowed);
+        recordExecutionReturn(allowed, eventTime);
         return true;
     }
 
@@ -490,6 +572,9 @@
         smallDeficitPlanning: { enabled: false }, // 小缺口仍比较直接回收成本，不开启新组计划。
         stalledCleanup: { enabled: false, minAgeSeconds: 86400, minObservedSeconds: 21600,
             maxEvidenceGapSeconds: 90, maxResumeGapSeconds: 900 },
+        guardedDispatch: false, capacityWarning: false,
+        slowPartial: { enabled:false, minAgeSeconds:172800, observedSeconds:21600, recentSeconds:900,
+            maxGapSeconds:90, downloadKiB:64, uploadKiB:16, maxLeechers:3, intervalSeconds:1800 },
         // v15 默认关闭；启用 profile 的两个主要可调项：300颗进入、最低做种15小时。
         inventoryRetirement: { enabled: false, maxCompleted: 300, resumeCompleted: 280,
             minSeedSeconds: 15 * 3600, coldSeconds: 24 * 3600,
@@ -601,6 +686,7 @@
             build: BUILD, mode: MODE, signature, loggingEnabled: config.logging.enabled, stats: new Map(), batches: new Map(),
             snapshot: null, generation: 0, sampleTime: null, lastFreshAt: now,
             categoryFacts: new Map(), trackerFacts: new Map(), storageIdentities: new Map(),
+            guardedDispatch: config.guardedDispatch, capacityWarning: config.capacityWarning, lastSlowAt: -Infinity,
             runtimeId: [BUILD, maindata.clientId, maindata.ruleId, now, batch].join(':'),
             guardConfig: { ...config.executionGuard, activeUploadBytes: config.benefit.activeUploadMiB * MiB,
                 activeCapacityBytes: config.uploadMbps * 1000000 / 8 * config.benefit.activeCapacityFraction,
@@ -713,6 +799,7 @@
     };
     // 异常/陈旧批次只重置库存证据，不清空已发放预算；与原资源回收状态分离。
     const invalidateInventory = reason => {
+        if (config.slowPartial?.enabled) for (const stats of state.stats.values()) delete stats.slow;
         const store = config.inventoryRetirement && config.inventoryRetirement.enabled && root.inventoryV1 && root.inventoryV1.get(key + ':' + MODE);
         if (store) { recordInventoryReset(store, reason); store.tasks.clear(); store.active = false;
             store.lastEvaluationAt = null; store.lastCounts = null; store.lastStock = null; }
@@ -825,6 +912,13 @@
             config.criticalCapacityReclaim.minImprovementFactor > 16 ||
             (config.criticalLargeReclaim.enabled && (!config.emergencyReclaim.enabled || !config.executionGuard.enabled)) ||
             (config.smallDeficitPlanning.enabled && !config.reclaimPlanning.enabled) ||
+            typeof config.guardedDispatch !== 'boolean' || typeof config.capacityWarning !== 'boolean' || typeof config.slowPartial.enabled !== 'boolean' ||
+            (config.guardedDispatch && (!config.executionGuard.enabled || !config.sharedDataReclaim.enabled || config.maxDelete !== 1)) ||
+            (config.slowPartial.enabled && (!config.guardedDispatch || !config.protection.respectCategoryRequirements ||
+                !Object.entries(config.slowPartial).every(([k,v]) => k === 'enabled' || (Number.isSafeInteger(v) && v > 0)) ||
+                config.slowPartial.minAgeSeconds < 86400 || config.slowPartial.observedSeconds < 3600 || config.slowPartial.observedSeconds > 86400 ||
+                config.slowPartial.recentSeconds < 120 || config.slowPartial.recentSeconds > config.slowPartial.observedSeconds ||
+                config.slowPartial.maxGapSeconds > 90 || config.slowPartial.intervalSeconds < 300)) ||
             (config.stalledCleanup.enabled && !config.executionGuard.enabled) ||
             config.stalledCleanup.minAgeSeconds <= 0 || config.stalledCleanup.minObservedSeconds <= 0 ||
             config.stalledCleanup.maxEvidenceGapSeconds <= 0 ||
@@ -1258,6 +1352,7 @@
             const blackCarWatch = [];
             const bandwidthWatch = [];
             const stalledWatch = [];
+            const slowCounts = {}; let slowLongest = 0;
             let stalledQualifiedCount = 0, stalledEligibleCount = 0;
             let bandwidthLowReturnCount = 0;
             let bandwidthQualifiedCount = 0;
@@ -1661,6 +1756,19 @@
                     if (ioPressure && (weakUpload || poorIOReturn) && busyDownload) reason = 'io-low-benefit';
                     else if (paidLoss) reason = 'paid-negative-benefit';
                 }
+                let slow = null;
+                if (config.slowPartial.enabled && !complete) {
+                    const group = storageGroups.get(storageKeys.get(t.hash)), hint = t.originProp?.bufferStorage;
+                    const count = group ? group.size-1 : MODE === 'observe' && hint?.known ? hint.sharedPeers : null;
+                    slow = slowEvidence(t,s,sampleTime,pressureFresh,!hardProtected && !categoryInfo.required,count,config.slowPartial,excludes);
+                    if (slow) {
+                        slowCounts[slow.status] = (slowCounts[slow.status] || 0) + 1;
+                        slowLongest = Math.max(slowLongest,slow.observedSeconds);
+                        if (!reason && slow.status === 'qualified' && validSpace && ioKnown && !ioHigh && !state.spacePressure &&
+                            !ioPressure && !bandwidthPressure && !state.activeGroup && !state.pendingSpace.size &&
+                            now-state.lastSlowAt >= config.slowPartial.intervalSeconds) reason = 'slow-partial-low-demand';
+                    }
+                } else if (s.slow) delete s.slow;
                 const reclaimBytes = Math.min(t.size, nonnegative(t.completed) ? t.completed : t.size * t.progress);
                 const groupKey = storageKeys.get(t.hash);
                 // 只读采集器的脱敏回放字段：不包含路径；旧历史没有此字段，保持 unknown，不猜同名共享。
@@ -1797,9 +1905,15 @@
                 const candidate = { hash: t.hash, reason, value, reclaimBytes, storage,
                     shortUploadBps: s.shortUp, longUploadBps: s.longUp, downloadBps: s.down,
                     futureBenefitBytes: futureBenefit, free: isFree, complete, lowSeconds: s.lowSeconds,
-                    ioPressureSource, priority: reason === 'competitive-black-car' ? 0 : reason === 'bandwidth-low-return' ? 1 : reason === 'stalled-zero-progress' ? 3 : 2,
+                    ioPressureSource, priority: reason === 'competitive-black-car' ? 0 : reason === 'bandwidth-low-return' ? 1 : reason === 'stalled-zero-progress' ? 3 : reason === 'slow-partial-low-demand' ? 4 : 2,
                     bandwidthReliefBps: reason === 'competitive-black-car' ? effectiveDown : reason === 'bandwidth-low-return' ? bandwidthDown : 0,
                     blackCar: blackInfo, bandwidthCompetition: bandwidthInfo, stalledCleanup: stalledInfo, lowReturnEvidence: returnEvidence };
+                if (reason === 'slow-partial-low-demand') {
+                    candidate.slowPartial = slow;
+                    Object.defineProperty(candidate,'slowGuard',{value:{f:slowFields(t),up:t.uploadSpeed,down:t.downloadSpeed,
+                        interval:config.slowPartial.intervalSeconds,members:storageGroups.get(groupKey),
+                        resources:Object.fromEntries(['freeSpaceOnDisk','downloadSpeed','uploadSpeed','queuedIO','readCacheOverload','writeCacheOverload'].map(k => [k,maindata[k]]))}});
+                }
                 if (recentQualified && ['competitive-black-car', 'bandwidth-low-return'].includes(reason)) {
                     const black = reason === 'competitive-black-car', high = !black && useHighLoad;
                     Object.defineProperty(candidate, 'lowReturnGuard', { value: {
@@ -2388,6 +2502,8 @@
                     consumptionPerSlotGiB: consumptionPerSlotBytes / GiB,
                     actionCadenceSeconds: Math.max(pc.actionIntervalSeconds, cadence) },
 
+                ...(config.slowPartial.enabled ? {slowPartial:{counts:slowCounts,longestObservedSeconds:slowLongest,
+                    requiredSeconds:config.slowPartial.observedSeconds}} : {}),
                 stalledCleanup: { enabled: stallConfig.enabled, tracked: stallStore ? stallStore.tasks.size : 0,
                     qualified: stalledQualifiedCount, eligible: stalledEligibleCount, watch: stalledWatch },
                 evaluationMs: Math.round((finished - started) * 1000) / 1000,

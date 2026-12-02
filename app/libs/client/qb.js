@@ -34,7 +34,19 @@ exports.login = async function (username, clientUrl, password, deadline) {
   }
 };
 
-exports.getApiVersion = async function (clientUrl, cookie) {
+// Guarded actions have one absolute budget across every wire request, including a cold version lookup.
+async function actionRequest (message, action, phase) {
+  if (!action) return await util.requestPromise(message);
+  const deadline = action.request(phase);
+  const res = await util.requestPromise({ ...message, timeout: deadline.timeoutMs, followRedirect: false, followAllRedirects: false }, false, deadline);
+  const body = String(res?.body ?? '').trim();
+  if (![200, 204].includes(res?.statusCode) || (phase === 'version' ? !/^\d+\.\d+(?:\.\d+)*$/.test(body) : !['', 'Ok.'].includes(body))) {
+    const err = new Error('unconfirmed qB response'); err.code = 'EQBRESPONSE'; throw err;
+  }
+  return res;
+}
+
+exports.getApiVersion = async function (clientUrl, cookie, action) {
   const message = {
     url: clientUrl + '/api/v2/app/webapiVersion',
     method: 'GET',
@@ -42,23 +54,24 @@ exports.getApiVersion = async function (clientUrl, cookie) {
       cookie
     }
   };
-  const res = await util.requestPromise(message);
+  const res = await actionRequest(message, action, 'version');
   logger.debug(clientUrl, 'WebAPI version:', res.body);
   return res.body;
 };
 
 const apiVersionCache = {};
 
-exports.getCachedApiVersion = async function (clientUrl, cookie) {
+exports.getCachedApiVersion = async function (clientUrl, cookie, action) {
   const cacheKey = `${clientUrl}:${cookie}`;
   if (apiVersionCache[cacheKey]) {
     return apiVersionCache[cacheKey];
   }
   try {
-    const version = await exports.getApiVersion(clientUrl, cookie);
+    const version = await exports.getApiVersion(clientUrl, cookie, action);
     apiVersionCache[cacheKey] = version;
     return version;
   } catch (error) {
+    if (action) throw error;
     logger.error('获取API版本失败:', error.message);
     return null;
   }
@@ -158,8 +171,8 @@ exports.addTorrentTag = async function (clientUrl, cookie, hash, tag) {
   return res;
 };
 
-exports.deleteTorrent = async function (clientUrl, cookie, hash, isDeleteFiles) {
-  await exports.pauseTorrent(clientUrl, cookie, hash);
+exports.deleteTorrent = async function (clientUrl, cookie, hash, isDeleteFiles, action) {
+  await exports.pauseTorrent(clientUrl, cookie, hash, action);
   const message = {
     url: clientUrl + '/api/v2/torrents/delete',
     method: 'POST',
@@ -171,12 +184,12 @@ exports.deleteTorrent = async function (clientUrl, cookie, hash, isDeleteFiles) 
       deleteFiles: isDeleteFiles + ''
     }
   };
-  const res = await util.requestPromise(message);
+  const res = await actionRequest(message, action, 'delete');
   logger.debug(clientUrl, '删除种子', hash, '删除种子文件: ', isDeleteFiles, '\n返回信息', { body: res.body, statusCode: res.statusCode });
   return res;
 };
 
-exports.reannounceTorrent = async (clientUrl, cookie, hash) => {
+exports.reannounceTorrent = async (clientUrl, cookie, hash, action) => {
   const message = {
     url: clientUrl + '/api/v2/torrents/reannounce',
     method: 'POST',
@@ -187,8 +200,7 @@ exports.reannounceTorrent = async (clientUrl, cookie, hash) => {
       hashes: hash
     }
   };
-  const res = await util.requestPromise(message);
-  return res;
+  return await actionRequest(message, action, 'reannounce');
 };
 
 exports.resumeTorrent = async (clientUrl, cookie, hash) => {
@@ -211,9 +223,9 @@ exports.resumeTorrent = async (clientUrl, cookie, hash) => {
   return res;
 };
 
-exports.pauseTorrent = async (clientUrl, cookie, hash) => {
+exports.pauseTorrent = async (clientUrl, cookie, hash, action) => {
   let endpoint = '/api/v2/torrents/pause';
-  const apiVersion = await exports.getCachedApiVersion(clientUrl, cookie);
+  const apiVersion = await exports.getCachedApiVersion(clientUrl, cookie, action);
   if (apiVersion && exports.isVersionGreaterThan(apiVersion, '2.9.3')) {
     endpoint = '/api/v2/torrents/stop';
   }
@@ -227,8 +239,7 @@ exports.pauseTorrent = async (clientUrl, cookie, hash) => {
       hashes: hash
     }
   };
-  const res = await util.requestPromise(message);
-  return res;
+  return await actionRequest(message, action, 'pause');
 };
 
 exports.getTrackerList = async (clientUrl, cookie, hash, deadline = null) => {
