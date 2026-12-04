@@ -214,6 +214,11 @@
             shared:shares>0, ...(evidence ? { finishEvidence:evidence } : {}) };
     }
 
+    // 原生执行端负责持有和核销。只排除动作目标，不从共享文件、库存或空间统计中移除任务。
+    function dispatchHeld(runtime, hash) {
+        return state.guardedDispatch && runtime?.bufferDeletePending?.has(hash);
+    }
+
     // 仅对计划返回 true 的任务复核；库存低频发放额外 O(n) 检查数量/保留同伴，不查询 qB、不写逐种拒绝日志。
     function returnAllowed(allowed, valid = true) {
         if (MODE !== 'delete' || !valid || !allowed.has(torrent.hash)) return false;
@@ -235,6 +240,7 @@
             else if (!runtime || !runtime.maindata || runtime.maindata.torrents !== maindata.torrents)
                 blocked = 'runtime-snapshot-mismatch';
             else if (runtime.status === false) blocked = 'runtime-unhealthy';
+            else if (dispatchHeld(runtime, torrent.hash)) blocked = 'dispatch-pending';
             else if (age === null || age < 0 || runtime.lastMaindataSuccessTime <= 0) blocked = 'invalid-snapshot-time';
             else if (age > guard.maxSnapshotAgeSeconds) {
                 // 陈旧 critical 只允许仍满足普通资格的完成目标，绝不延长紧急软保护绕过。
@@ -411,7 +417,7 @@
                 if (unique.size !== groupGuard.members.length) blocked = 'group-membership-changed';
                 for (const member of groupGuard.members) {
                     const t = unique.get(member.hash), id = member.identity;
-                    if (!t || t.addedTime !== id.addedTime || t.name !== id.name || t.size !== id.size ||
+                    if (!t || dispatchHeld(runtime, member.hash) || t.addedTime !== id.addedTime || t.name !== id.name || t.size !== id.size ||
                         t.savePath !== id.savePath || t.category !== id.category || t.tracker !== id.tracker ||
                         t.state !== id.state || t.progress !== id.progress || t.completedTime !== id.completedTime || t.completed !== id.completed ||
                         !Number.isFinite(t.uploaded) || t.uploaded < id.uploaded ||
@@ -469,7 +475,7 @@
                     }
                     if (!store.active || count <= cfg.resumeCompleted) blocked = 'inventory-count-recovered';
                     const peer = inventory.companion && maindata.torrents.find(t => t && t.hash === inventory.companion.hash);
-                    if (!blocked && inventory.companion && (!peer || peer.hash === torrent.hash ||
+                    if (!blocked && inventory.companion && (!peer || dispatchHeld(runtime, peer.hash) || peer.hash === torrent.hash ||
                         peer.addedTime !== inventory.companion.addedTime || peer.name !== torrent.name ||
                         peer.size !== torrent.size || peer.savePath !== torrent.savePath || peer.progress !== 1 ||
                         !['uploading', 'stalledUP', 'forcedUP'].includes(peer.state))) blocked = 'inventory-companion-changed';
@@ -1410,7 +1416,7 @@
             let validCount = 0;
             let matureCount = 0;
             let protectedCount = 0;
-            let eligibleCount = 0;
+            let eligibleCount = 0, dispatchHeldCount = 0;
             const compare = (a, b) => (a.priority ?? 1) - (b.priority ?? 1) || a.value - b.value ||
                 (b.bandwidthReliefBps ?? 0) - (a.bandwidthReliefBps ?? 0) || b.reclaimBytes - a.reclaimBytes ||
                 (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0);
@@ -1630,6 +1636,8 @@
                 const trackerInfo = trackerFact(t.tracker), host = trackerInfo.host;
                 const unsafeState = /checking|allocating|metaDL|error|missingFiles/i.test(t.state);
                 const blockers = [];
+                const held = dispatchHeld(runtime, t.hash);
+                if (held) { blockers.push('dispatch-pending'); dispatchHeldCount++; }
                 if (unsafeState) blockers.push('unsafe-state');
                 if (!host) blockers.push('missing-tracker');
                 if (categoryInfo.excluded) blockers.push('excluded-category');
@@ -1929,7 +1937,7 @@
                     ioPressureSource, blackCar: blackInfo, bandwidthCompetition: bandwidthInfo, stalledCleanup: stalledInfo,
                     lowReturnEvidence: returnEvidence
                 }, config.watch.limitPerState);
-                if (inventoryEvaluate && complete && ['uploading', 'stalledUP', 'forcedUP'].includes(t.state))
+                if (inventoryEvaluate && complete && !held && ['uploading', 'stalledUP', 'forcedUP'].includes(t.state))
                     inventoryOptions.push({ t, storage, record: inventoryRecord, qualified: inventoryQualified && !active,
                         requiredQuietSeconds: inventoryRequiredQuiet, minSeedSeconds: inventoryRequiredSeed,
                         evidenceSeconds: inv.lowActivity.enabled && inventoryRecord && inventoryRecord.activityEvidence ?
@@ -2570,7 +2578,8 @@
                 precriticalHold: { enabled: hold.enabled, active: Boolean(state.precriticalHoldState), held: precriticalHeld,
                     forecastActive: Boolean(precriticalForecast), exitReason: holdExitReason, state: state.precriticalHoldState },
                 reclaimPlanning: planningSummary,
-                executionGuard: { ...config.executionGuard, pendingSpaceTasks: state.pendingSpace.size },
+                executionGuard: { ...config.executionGuard, pendingSpaceTasks: state.pendingSpace.size,
+                    ...(config.guardedDispatch ? { dispatchHeldTasks: dispatchHeldCount } : {}) },
                 ioKnown, ioHigh, ioPressure, ioSeconds: state.ioSeconds,
                 jointPressure, queueOnlyHigh, queueOnlyPressure, queueOnlySeconds: state.queueOnlySeconds,
                 ioPressureSource,
