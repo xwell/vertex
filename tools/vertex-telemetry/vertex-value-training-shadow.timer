@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly BHS shadow export after label maturity and action-log settling
+
+[Timer]
+OnCalendar=*-*-* *:20:00 Asia/Singapore
+AccuracySec=30s
+Persistent=true
+Unit=vertex-value-training-shadow.service
+
+[Install]
+WantedBy=timers.target

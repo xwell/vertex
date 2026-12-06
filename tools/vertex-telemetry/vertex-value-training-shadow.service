@@ -1,0 +1,24 @@
+[Unit]
+Description=BHS single-short-gap shadow labels (local read-only replay)
+After=vertex-value-training@BHS.service vertex-telemetry.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/devs/vertex_scripts/telemetry
+ExecStart=/usr/bin/python3 /root/devs/vertex_scripts/telemetry/value_training_shadow.py
+TimeoutStartSec=240
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=15%
+MemoryMax=256M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=true
+InaccessiblePaths=-/root/vertex-optimized/vertex/data/client
+ReadWritePaths=/root/devs/vertex_scripts/.local/value-training/BHS-single-gap

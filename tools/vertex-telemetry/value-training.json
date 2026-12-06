@@ -1,0 +1,12 @@
+{
+  "state_dir": "/root/devs/vertex_scripts/.local/value-training",
+  "raw_db": "/root/devs/vertex_scripts/.local/telemetry/telemetry.sqlite",
+  "vertex_data": "/root/vertex-optimized/vertex/data",
+  "reserve_gib": 12,
+  "retention_days": 42,
+  "hosts": {
+    "BHS": {"client_id": "7eec6702", "source": "telemetry", "db_gib": 4, "pressure_anchors": true, "policy_family": "buffer-execute-plus-bound-rules", "hardware": {"provider": "OVH", "region": "CA-BHS", "dedicated": true, "ram_gb": 32, "storage": "1TB NVMe SSD", "upload_mbps": 1000, "download_mbps": 1000}},
+    "RBX": {"client_id": "2a9d2a55", "source": "qb", "db_gib": 3, "policy_family": "legacy-value-plus-bound-rules", "hardware": {"provider": "OVH", "region": "FR-RBX", "dedicated": true, "ram_gb": 32, "storage": "1TB NVMe SSD", "upload_mbps": 500, "download_mbps": 1000}},
+    "KS2": {"client_id": "88772c51", "source": "telemetry", "db_gib": 4, "policy_family": "legacy-value-plus-buffer-observe", "hardware": {"provider": "OVH", "region": "DE", "dedicated": true, "ram_gb": 32, "storage": "4x4TB HDD software RAID0", "upload_mbps": null, "download_mbps": null}}
+  }
+}

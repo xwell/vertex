@@ -1,0 +1,27 @@
+[Unit]
+Description=Observe-only Vertex training dataset (%i)
+After=vertex-telemetry.service network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/devs/vertex_scripts/telemetry
+ExecStart=/usr/bin/python3 /root/devs/vertex_scripts/telemetry/value_training_agent.py %i
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=25
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+Nice=15
+CPUQuota=12%
+MemoryMax=192M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/root/devs/vertex_scripts/.local/value-training/%i
+
+[Install]
+WantedBy=multi-user.target

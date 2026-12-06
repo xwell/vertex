@@ -1,0 +1,11 @@
+[Unit]
+Description=First three-host Vertex training quality check after 48 hours (UTC+8)
+
+[Timer]
+OnCalendar=2026-12-04 22:15:00 Asia/Singapore
+AccuracySec=30s
+Persistent=true
+Unit=vertex-value-training-review.service
+
+[Install]
+WantedBy=timers.target
