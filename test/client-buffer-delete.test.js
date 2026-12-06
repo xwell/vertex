@@ -16,9 +16,11 @@ function setup(t, shared = false) {
     if (s.after[phase]) s.after[phase]();
     return s.reply[phase] || { statusCode: 200, body: phase === 'webapiVersion' ? '2.11.0' : '' };
   }, sleep: async ms => { now += ms; s.after.sleep?.(); }, runRecord: async sql => { writes.push(sql); } };
+  const cron = { schedule: (_expr, tick) => ({ tick, stop () {} }) };
+  s.util = util;
   const qb = loadModule('app/libs/client/qb.js', { '../util': util, '../logger': logger });
   const C = loadModule('app/common/Client.js', { '../libs/client/qb': qb, '../libs/client/de': {}, '../libs/client/tr': {}, '../libs/util': util,
-    '../libs/logger': logger, '../libs/redis': {}, 'node-cron': {}, './Push': {}, '../libs/queues/ClientTaskQueue': {}, moment: () => ({ unix: () => now/1000 }) });
+    '../libs/logger': logger, '../libs/redis': {}, 'node-cron': cron, './Push': {}, '../libs/queues/ClientTaskQueue': {}, moment: () => ({ unix: () => now/1000, startOf: () => ({ unix: () => Math.floor(now / 86400000) * 86400 }) }) });
   const target = { hash:'one', size:100, name:'same', savePath:'/private/folder', addedTime:1, uploaded:0, downloaded:10, state:'stalledDL', progress:0.1, tags:'' };
   const peer = { ...target, hash:'two', addedTime:2 };
   const rule = { id:'r', type:'javascript', guardedBufferDelete:true, deleteNum:1,
@@ -65,6 +67,38 @@ test('actual queue timeout cancels a pending action without permitting the late 
   await new Promise(resolve=>setImmediate(resolve));const timer=timers.find(t=>t.ms===300000);assert.ok(timer);timer.cb();await pending;
   assert.equal(signal.aborted,true);release();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(s.calls.length,0);assert.equal(s.writes.length,0);assert.equal(s.audit()[0].outcome,'skipped');
+});
+
+test('a reloaded fitTime timer ticking between stop and delete waits for the client queue', async t => {
+  const s = setup(t), timers = [];
+  const Queue = loadModule('app/libs/queues/ClientTaskQueue.js', { '../redis': { TaskQueue: class {} }, '../logger': s.logger },
+    { setTimeout: (cb, ms) => { const timer = { cb, ms }; timers.push(timer); return timer; }, clearTimeout: () => {} });
+  const q = new Queue();
+  q.fastQueue.enqueue = data => q.executeTask({ data });
+  const timed = { id: 'timed', type: 'normal', fitTime: 10, conditions: [{ key: 'state', compareType: 'equals', value: 'stalledDL' }] };
+  s.util.listDeleteRule = () => [{ ...s.rule }, { ...timed }];
+  Object.assign(s.client, { taskQueue: q, fitTime: {}, _deleteRules: ['r', 'timed'], _rejectDeleteRules: [] });
+  s.client.reloadDeleteRule();
+  const rule = s.client.deleteRules.find(r => r.id === 'timed');
+  s.after.stop = () => { s.advance(3000); rule.fitTimeJob.tick(); };
+  await q.executeTask({ data: { clientId: 'c', action: 'autoDelete' } });
+  assert.deepEqual(s.audit().map(a => [a.phase, a.outcome]), [['delete', 'accepted']]);
+  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce', 'webapiVersion', 'stop', 'delete']);
+  assert.equal(s.client.fitTime.timed.one, undefined);
+  const retry = timers.find(timer => timer.ms === q.busyRetryDelayMs);
+  assert.ok(retry); retry.cb(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.client.fitTime.timed.one, Date.now() / 1000);
+});
+
+test('a queued tick uses the currently bound fitTime rule and ignores removed or disabled rules', async () => {
+  const Queue = loadModule('app/libs/queues/ClientTaskQueue.js', { '../redis': { TaskQueue: class {} }, '../logger': createLogger() });
+  const q = new Queue(), used = [], current = { id: 'r', fitTime: 20 };
+  const client = { deleteRules: [current], flashFitTime: r => used.push(r) };
+  const params = { rule: { id: 'r', fitTime: 10 } };
+  await q.executeFlashFitTime(client, params);
+  client.deleteRules = [{ id: 'r' }]; await q.executeFlashFitTime(client, params);
+  client.deleteRules = []; await q.executeFlashFitTime(client, params);
+  assert.deepEqual(used, [current]);
 });
 
 test('missing permit and version timeout after selection fail closed without falling back to legacy delete',async t=>{

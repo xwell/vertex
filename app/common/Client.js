@@ -385,7 +385,8 @@ class Client {
         if (rule.probabilisticFitTime) {
           this.probabilisticStats[rule.id] = {};
         }
-        rule.fitTimeJob = cron.schedule('*/5 * * * * *', () => this.flashFitTime(rule));
+        // As at startup, wait for an in-flight delete before advancing its execution ID.
+        rule.fitTimeJob = cron.schedule('*/5 * * * * *', () => this.scheduleFlashFitTime(rule));
       }
     }
   };

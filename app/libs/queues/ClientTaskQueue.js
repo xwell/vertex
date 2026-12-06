@@ -648,8 +648,11 @@ class ClientTaskQueue {
       return;
     }
 
-    logger.debug(`执行适配时间刷新: ${client.alias}, 规则: ${params.rule.alias}`);
-    return await client.flashFitTime(params.rule);
+    // A serialized tick may have waited across a rule reload. Never apply stale conditions.
+    const rule = client.deleteRules.find(r => r.id === params.rule.id && r.fitTime);
+    if (!rule) return;
+    logger.debug(`执行适配时间刷新: ${client.alias}, 规则: ${rule.alias}`);
+    return await client.flashFitTime(rule);
   }
 
   handleTorrentStatusChanges(client, oldTorrents, newTorrents) {
