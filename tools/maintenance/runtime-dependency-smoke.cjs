@@ -9,5 +9,16 @@ assert.equal(manifest.dependencies['irc-colors'], '1.5.0');
 assert.equal(installed.version, '1.5.0');
 assert.equal(typeof irc.Client, 'function');
 assert.equal(colors.stripColors('\x0304red'), 'red');
-// Match IRC's real third-party startup import; do not load its configured logger or instantiate a connection.
-console.log(JSON.stringify({ node: process.version, ircColors: installed.version, startupDependencyLoad: 'passed' }));
+
+// xml2js accepts any sax >=0.6.0, including sax 2 which needs Node 22. Check its actual resolution.
+const xml = require('xml2js');
+const rssRequire = require('module').createRequire(require.resolve('xml2js'));
+const sax = rssRequire('sax/package.json');
+assert.equal(sax.version, manifest.dependencies.sax);
+xml.parseStringPromise('<rss><channel><title>A &amp; B</title></channel></rss>').then(feed => {
+  assert.equal(feed.rss.channel[0].title[0], 'A & B');
+  console.log(JSON.stringify({ node: process.version, ircColors: installed.version, sax: sax.version, startupDependencyLoad: 'passed' }));
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

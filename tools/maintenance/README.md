@@ -1,4 +1,10 @@
-# Daily cleanup Script example
+# Maintenance tools
+
+## Docker runtime dependency check
+
+`runtime-dependency-smoke.cjs` runs after dependency installation in each target image, before publishing. It loads the IRC dependencies and parses a small RSS document using `xml2js` without starting Vertex or contacting a tracker. The Node 14 image needs the exact root `irc-colors` and `sax` pins: `xml2js` accepts `sax >=0.6.0`, but `sax` 2 requires Node 22. Check the parser resolved from `xml2js`, not just the top-level version or the newer CI test runtime.
+
+## Daily cleanup Script example
 
 `daily-cleanup.js` is a **function expression**, intended to be copied as the `script` field of an explicitly configured Vertex Script. Evaluating it returns an async function; it performs no cleanup until the Script scheduler calls that function.
 
