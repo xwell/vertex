@@ -1,6 +1,8 @@
 const { TaskQueue } = require('../redis');
 const logger = require('../logger');
 
+const BLOCK_MINUTES = [10, 30, 60, 120];
+
 class RssTaskQueue extends TaskQueue {
   constructor() {
     super('rss_fetch', {
@@ -12,77 +14,39 @@ class RssTaskQueue extends TaskQueue {
       clearCount: 10000
     };
     
-    // RSS源故障管理
-    this.failedRssSources = new Map(); // rssId -> { count, lastFailTime, blocked }
-    this.blockDuration = 10 * 60 * 1000; // RSS源阻塞10分钟（比客户端长，给更多恢复时间）
-    this.maxFailuresBeforeBlock = 5; // 5次连续失败后阻塞（更谨慎，避免因偶发流控阻塞）
+    this.failedRssSources = new Map(); // rssId -> { count, level, blockedUntil }
+    this.maxFailuresBeforeBlock = 5;
   }
 
-  // 检查RSS源是否被阻塞
   isRssBlocked(rssId) {
-    const rssInfo = this.failedRssSources.get(rssId);
-    if (!rssInfo || !rssInfo.blocked) {
-      return false;
-    }
-    
-    // 检查阻塞是否过期
-    if (Date.now() - rssInfo.lastFailTime > this.blockDuration) {
-      // 重置RSS源状态
-      this.failedRssSources.delete(rssId);
-      logger.info(`RSS源 ${rssId} 阻塞已解除，重新开始处理任务`);
-      return false;
-    }
-    
-    return true;
+    const info = this.failedRssSources.get(rssId);
+    if (!info?.blockedUntil) return false;
+    if (Date.now() < info.blockedUntil) return true;
+
+    // 到期仅开始下一组计数，不能把没有抓取的冷却期当作恢复成功。
+    info.count = 0;
+    info.blockedUntil = 0;
+    logger.info(`RSS源 ${rssId} 阻塞已解除，重新开始处理任务`);
+    return false;
   }
 
-  // 记录RSS源失败（修复版：确保阻塞状态立即生效）
-  recordRssFailure(rssId, error) {
-    const now = Date.now();
-    const rssInfo = this.failedRssSources.get(rssId) || { count: 0, lastFailTime: 0, blocked: false };
-    
-    // 如果已经被阻塞，不再处理
-    if (rssInfo.blocked) {
-      return;
-    }
-    
-    // 任何类型的错误都计数（根据用户建议移除网络错误区分）
-    rssInfo.count++;
-    rssInfo.lastFailTime = now;
-    
-    logger.debug(`RSS源 ${rssId} 失败计数: ${rssInfo.count}/${this.maxFailuresBeforeBlock}`);
-    
-    // 达到阈值则立即阻塞
-    if (rssInfo.count >= this.maxFailuresBeforeBlock) {
-      rssInfo.blocked = true;
-      rssInfo.blockedAt = now;
-      
-      // 立即保存阻塞状态
-      this.failedRssSources.set(rssId, rssInfo);
-      
-      logger.error(`RSS源 ${rssId} 连续失败 ${rssInfo.count} 次，立即阻塞 ${this.blockDuration/1000} 秒`);
-    } else {
-      // 未达到阈值，正常保存计数
-      this.failedRssSources.set(rssId, rssInfo);
-    }
+  recordRssFailure(rssId) {
+    if (this.isRssBlocked(rssId)) return;
+    const info = this.failedRssSources.get(rssId) || { count: 0, level: 0, blockedUntil: 0 };
+    info.count++;
+    this.failedRssSources.set(rssId, info);
+    logger.debug(`RSS源 ${rssId} 失败计数: ${info.count}/${this.maxFailuresBeforeBlock}`);
+    if (info.count < this.maxFailuresBeforeBlock) return;
+
+    info.level = Math.min(info.level + 1, BLOCK_MINUTES.length);
+    const seconds = BLOCK_MINUTES[info.level - 1] * 60;
+    info.blockedUntil = Date.now() + seconds * 1000;
+    logger.error(`RSS源 ${rssId} 连续失败 ${info.count} 次，立即阻塞 ${seconds} 秒（第 ${info.level} 档）`);
   }
 
-  // 记录RSS源成功（修复版：保留阻塞状态）
   recordRssSuccess(rssId) {
-    const rssInfo = this.failedRssSources.get(rssId);
-    if (!rssInfo) {
-      return; // 没有失败记录，无需处理
-    }
-    
-    // 如果RSS源被阻塞，不清除记录，只重置计数
-    if (rssInfo.blocked) {
-      rssInfo.count = 0; // 重置失败计数，但保持阻塞状态
-      this.failedRssSources.set(rssId, rssInfo);
-      logger.debug(`RSS源 ${rssId} 成功执行任务，重置失败计数，但保持阻塞状态`);
-    } else {
-      // 未被阻塞，清除失败记录
-      this.failedRssSources.delete(rssId);
-      logger.debug(`RSS源 ${rssId} 成功执行任务，清除失败记录`);
+    if (this.failedRssSources.delete(rssId)) {
+      logger.info(`RSS源 ${rssId} 抓取成功，清除失败计数和阻塞档位`);
     }
   }
 
@@ -131,15 +95,15 @@ class RssTaskQueue extends TaskQueue {
   // 获取阻塞状态信息
   getBlockedRssStatus() {
     const blocked = [];
-    for (const [rssId, info] of this.failedRssSources.entries()) {
-      if (info.blocked) {
-        const remaining = Math.max(0, this.blockDuration - (Date.now() - info.lastFailTime));
-        blocked.push({
-          rssId,
-          failures: info.count,
-          remainingTime: Math.ceil(remaining / 1000)
-        });
-      }
+    const now = Date.now();
+    for (const [rssId, info] of this.failedRssSources) {
+      if (info.blockedUntil <= now) continue;
+      blocked.push({
+        rssId,
+        failures: info.count,
+        level: info.level,
+        remainingTime: Math.ceil((info.blockedUntil - now) / 1000)
+      });
     }
     return blocked;
   }
@@ -156,6 +120,7 @@ class RssTaskQueue extends TaskQueue {
 
   async executeTask(task) {
     const { rssId, action, params } = task.data;
+    const rssInstance = global.runningRss[rssId];
     let timeoutId;
 
     try {
@@ -165,7 +130,6 @@ class RssTaskQueue extends TaskQueue {
         return;
       }
       
-      const rssInstance = global.runningRss[rssId];
       if (!rssInstance) {
         logger.warn(`RSS实例 ${rssId} 不存在，跳过任务`);
         return;
@@ -204,22 +168,15 @@ class RssTaskQueue extends TaskQueue {
       logger.debug(`RSS任务完成: ${rssInstance.alias}, id=${task.id}, 排队耗时=${queueWaitMs}ms, 执行耗时=${duration}ms`);
 
       // 清零计数及“已在运行”的跳过不代表抓取成功，不能清除源的失败记录。
-      if (action === 'fetchRss' && result === true) {
+      if (action === 'fetchRss' && result === true && global.runningRss[rssId] === rssInstance) {
         this.recordRssSuccess(rssId);
       }
       
       return result;
     } catch (error) {
-      // 先检查是否已阻塞
-      if (this.isRssBlocked(rssId)) {
-        logger.error(`RSS源 ${rssId} 已被阻塞，任务已丢弃: ${action}`);
-        return;
-      }
-      
-      // 只有实际抓取失败才计入 RSS 源的连续失败次数。
-      if (action === 'fetchRss') {
-        this.recordRssFailure(rssId, error);
-      }
+      // 订阅被重新保存后，旧实例的迟到结果不能改变新实例的熔断状态。
+      if (global.runningRss[rssId] !== rssInstance) return;
+      if (action === 'fetchRss') this.recordRssFailure(rssId);
       
       logger.error(`RSS任务执行失败: ${rssId}`, error);
       

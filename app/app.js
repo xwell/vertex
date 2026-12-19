@@ -156,7 +156,7 @@ const init = function () {
 
           if (blockedRss.length > 0) {
             logger.info(`阻塞的RSS源 (${blockedRss.length}): `,
-              blockedRss.map(r => `${r.rssId}(${r.failures}次失败,${r.remainingTime}秒)`).join(', '));
+              blockedRss.map(r => `${r.rssId}(${r.failures}次失败,第${r.level}档,剩余${r.remainingTime}秒)`).join(', '));
           }
         }
         logger.info(`=====================`);
