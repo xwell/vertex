@@ -11,10 +11,11 @@ function setup(t, shared = false) {
   t.after(() => { Date.now = originalNow; global.runningClient = originalClients; });
   const logger = createLogger(), calls = [], writes = [], s = { calls, writes, logger, after: {}, reply: {}, signal: control(), advance: ms => { now += ms; } };
   const util = { requestPromise: async (o, browser, d) => {
-    const phase = o.url.split('/').pop(); calls.push([phase, d?.timeoutMs, o.formData?.deleteFiles]);
+    const phase = o.url.split('/').pop(); calls.push([phase, d?.timeoutMs, o.formData?.deleteFiles, o.formData?.hashes]);
     assert.equal(browser, false); assert.ok(d.timeoutMs <= 20000 && d.timeoutMs > 0); assert.equal(o.timeout, d.timeoutMs);
+    assert.equal(o.followRedirect, false); assert.equal(o.followAllRedirects, false);
     if (s.after[phase]) s.after[phase]();
-    return s.reply[phase] || { statusCode: 200, body: phase === 'webapiVersion' ? '2.11.0' : '' };
+    return s.reply[phase] || { statusCode: 200, body: '' };
   }, sleep: async ms => { now += ms; s.after.sleep?.(); }, runRecord: async sql => { writes.push(sql); } };
   const cron = { schedule: (_expr, tick) => ({ tick, stop () {} }) };
   s.util = util;
@@ -33,25 +34,89 @@ function setup(t, shared = false) {
   Object.assign(s,{client,target,rule,run:()=>client.autoDelete(s.signal),audit:()=>logger.entries.filter(e=>String(e.args[0]).startsWith('BUFFER_DELETE_ACTION ')).map(e=>JSON.parse(e.args[0].split('BUFFER_DELETE_ACTION ')[1]))}); return s;
 }
 for (const shared of [false,true]) test('guarded native lifecycle, accepted then recorded, correct shared-file flag: '+shared, async t=>{
-  const s=setup(t,shared);await s.run();assert.deepEqual(s.calls.map(c=>c[0]),['reannounce','webapiVersion','stop','delete']);
-  assert.equal(s.calls[3][2],String(!shared)); assert.equal(s.writes.length,2);
+  const s = setup(t, shared);
+  if (shared) s.reply.delete = { statusCode: 204, body: '' };
+  await s.run();
+  assert.deepEqual(s.calls, [['reannounce', 20000, undefined, 'one'], ['delete', 18000, String(!shared), 'one']]);
+  assert.equal(s.writes.length,2);
   assert.deepEqual(s.audit().map(a=>[a.eventId,a.outcome]),[['issued-once','accepted']]);
-  assert.ok(!JSON.stringify(s.audit()).includes('/private/')); await s.run();assert.equal(s.calls.length,4);
+  assert.ok(!JSON.stringify(s.audit()).includes('/private/')); await s.run();assert.equal(s.calls.length,2);
 });
+for (const [version, pause] of [['2.9.3', 'pause'], ['2.15.1', 'stop']]) {
+  test('unguarded qB delete still uses the native ' + pause + ' endpoint first', async () => {
+    const calls = [];
+    const qb = loadModule('app/libs/client/qb.js', { '../logger': createLogger(), '../util': {
+      requestPromise: async o => {
+        const phase = o.url.split('/').pop(); calls.push([phase, o.formData?.hashes]);
+        return { statusCode: 200, body: phase === 'webapiVersion' ? version : '' };
+      }
+    } });
+    await qb.deleteTorrent('http://mock.invalid', 'session', 'target', false);
+    assert.deepEqual(calls, [['webapiVersion', undefined], [pause, 'target'], ['delete', 'target']]);
+  });
+}
 for (const [label, mutate] of [
   ['timeout',s=>s.advance(20000)],['unhealthy',s=>{s.client.status=false;}],['reloaded rule',s=>{s.client.deleteRules=[{...s.rule}];}],
   ['new snapshot',s=>{s.client.maindata={...s.client.maindata};}],['new companion',s=>s.client.maindata.torrents.push({...s.target,hash:'new'})],
   ['target protected',s=>{s.target.tags='keep';}],['resource recovered',s=>{s.client.maindata.freeSpaceOnDisk+=500;}],['end of queue slice',s=>s.signal.abort('timeout')]
 ]) test('no pause/delete or success records after '+label,async t=>{ const s=setup(t);s.after.sleep=()=>mutate(s);await s.run();
   assert.deepEqual(s.calls.map(c=>c[0]),['reannounce']);assert.equal(s.writes.length,0);assert.equal(s.audit()[0].outcome,'skipped'); });
-test('rechecks at wire boundary after cold version lookup and even after pause has returned',async t=>{
-  const s=setup(t);s.after.stop=()=>s.advance(25000);await s.run();assert.deepEqual(s.calls.map(c=>c[0]),['reannounce','webapiVersion','stop']);
-  assert.equal(s.audit()[0].outcome,'uncertain');assert.equal(s.writes.length,0);assert.ok(s.client.bufferDeletePending.has('one'));
-  guard.reconcile(s.client);assert.ok(s.client.bufferDeletePending.has('one'));
-  s.client.lastMaindataRequestStartedAt=Date.now()+1;s.target.state='stoppedDL';guard.reconcile(s.client);assert.ok(s.client.bufferDeletePending.has('one'));
-  s.client.maindata.torrents=[];guard.reconcile(s.client);assert.equal(s.client.bufferDeletePending.size,0);
+test('the native permit cannot issue a stop or a second delete', t => {
+  const s = setup(t);
+  const action = guard.create(s.client, s.rule, s.target, {
+    eventId: 'single', hash: s.target.hash, sampleTime: s.client.lastMaindataSuccessTime,
+    maxAgeSeconds: 20, deleteFilesPlanned: true
+  }, s.signal);
+  action.request('reannounce');
+  assert.throws(() => action.request('pause'), { code: 'invalid-action-phase' });
+  assert.equal(s.client.bufferDeletePending.size, 0);
+  action.request('delete');
+  assert.throws(() => action.request('delete'), { code: 'invalid-action-phase' });
 });
-for (const [stage,res,result] of [['reannounce',{statusCode:403,body:'Forbidden'},'skipped'],['stop',{statusCode:200,body:'<html>Login</html>'},'uncertain'],['delete',{statusCode:500,body:''},'uncertain']]) {
+test('a new companion at the final wire boundary vetoes delete without a prior stop', async t => {
+  const s = setup(t), send = s.client.client.deleteTorrent;
+  s.client.client.deleteTorrent = (...args) => {
+    s.client.maindata.torrents.push({ ...s.target, hash: 'late-peer' });
+    return send(...args);
+  };
+  await s.run();
+  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce']);
+  assert.equal(s.audit()[0].code, 'target-or-sharing-changed');
+  assert.equal(s.client.bufferDeletePending.size, 0);
+});
+test('a delete timeout never strands the task via a prior stop, retries it or resumes a manual stop', async t => {
+  const s = setup(t);
+  let inFlight;
+  s.after.delete = () => {
+    inFlight = s.client.bufferDeletePending.get('one')?.endedAt;
+    s.advance(18000);
+    throw Object.assign(new Error('deadline'), { code: 'ETIMEDOUT' });
+  };
+  await s.run();
+  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce', 'delete']);
+  assert.equal(inFlight, Infinity);
+  assert.deepEqual(s.audit().map(a => [a.phase, a.outcome, a.code]), [['delete', 'uncertain', 'ETIMEDOUT']]);
+  assert.equal(s.writes.length, 0);
+  const held = s.client.bufferDeletePending;
+  assert.equal(held.get('one').endedAt, Date.now());
+  s.client.lastMaindataRequestStartedAt = Date.now();
+  guard.reconcile(s.client); assert.ok(held.has('one'));
+  s.client.lastMaindataRequestStartedAt++; s.target.state = 'stoppedDL';
+  await s.run(); assert.ok(held.has('one'));
+  s.client.maindata.torrents = []; guard.reconcile(s.client); assert.equal(held.size, 0);
+  assert.equal(s.calls.length, 2);
+});
+test('a fresh active poll releases an uncertain target without replaying the old request', async t => {
+  const s = setup(t);
+  s.reply.delete = { statusCode: 500, body: '' };
+  await s.run();
+  assert.ok(s.client.bufferDeletePending.has('one'));
+  s.client.lastMaindataRequestStartedAt = Date.now() + 1;
+  guard.reconcile(s.client);
+  assert.equal(s.client.bufferDeletePending.size, 0);
+  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce', 'delete']);
+});
+for (const [stage,res,result] of [['reannounce',{statusCode:403,body:'Forbidden'},'skipped'],['delete',{statusCode:200,body:'<html>Login</html>'},'uncertain'],['delete',{statusCode:500,body:''},'uncertain']]) {
   test('unconfirmed HTTP response is not a successful delete: '+stage,async t=>{
     const s=setup(t);s.reply[stage]=res;await s.run();assert.equal(s.audit()[0].outcome,result);assert.equal(s.writes.length,0);
     assert.equal(s.calls[s.calls.length-1][0],stage);
@@ -69,7 +134,7 @@ test('actual queue timeout cancels a pending action without permitting the late 
   assert.equal(s.calls.length,0);assert.equal(s.writes.length,0);assert.equal(s.audit()[0].outcome,'skipped');
 });
 
-test('a reloaded fitTime timer ticking between stop and delete waits for the client queue', async t => {
+test('a reloaded fitTime timer ticking between reannounce and delete waits for the client queue', async t => {
   const s = setup(t), timers = [];
   const Queue = loadModule('app/libs/queues/ClientTaskQueue.js', { '../redis': { TaskQueue: class {} }, '../logger': s.logger },
     { setTimeout: (cb, ms) => { const timer = { cb, ms }; timers.push(timer); return timer; }, clearTimeout: () => {} });
@@ -80,10 +145,10 @@ test('a reloaded fitTime timer ticking between stop and delete waits for the cli
   Object.assign(s.client, { taskQueue: q, fitTime: {}, _deleteRules: ['r', 'timed'], _rejectDeleteRules: [] });
   s.client.reloadDeleteRule();
   const rule = s.client.deleteRules.find(r => r.id === 'timed');
-  s.after.stop = () => { s.advance(3000); rule.fitTimeJob.tick(); };
+  s.after.sleep = () => { s.advance(3000); rule.fitTimeJob.tick(); };
   await q.executeTask({ data: { clientId: 'c', action: 'autoDelete' } });
   assert.deepEqual(s.audit().map(a => [a.phase, a.outcome]), [['delete', 'accepted']]);
-  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce', 'webapiVersion', 'stop', 'delete']);
+  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce', 'delete']);
   assert.equal(s.client.fitTime.timed.one, undefined);
   const retry = timers.find(timer => timer.ms === q.busyRetryDelayMs);
   assert.ok(retry); retry.cb(); await new Promise(resolve => setImmediate(resolve));
@@ -101,7 +166,13 @@ test('a queued tick uses the currently bound fitTime rule and ignores removed or
   assert.deepEqual(used, [current]);
 });
 
-test('missing permit and version timeout after selection fail closed without falling back to legacy delete',async t=>{
-  const s=setup(t);s.after.webapiVersion=()=>s.advance(30000);await s.run();assert.deepEqual(s.calls.map(c=>c[0]),['reannounce','webapiVersion']);
-  s.rule.code='()=>true';await s.run();assert.equal(s.calls.length,2);assert.equal(s.audit().slice(-1)[0].code,'invalid-permit');
+test('missing permit and expired reannounce never fall back to legacy delete', async t => {
+  const s = setup(t);
+  s.after.reannounce = () => s.advance(20000);
+  await s.run();
+  assert.deepEqual(s.calls.map(c => c[0]), ['reannounce']);
+  assert.equal(s.audit()[0].outcome, 'skipped');
+  assert.equal(s.client.bufferDeletePending.size, 0);
+  s.rule.code = '()=>true'; await s.run();
+  assert.equal(s.calls.length, 1); assert.equal(s.audit().slice(-1)[0].code, 'invalid-permit');
 });

@@ -16,7 +16,7 @@ function family (torrents, target) {
 function values (t) {
   return [...scalarKeys.map(k => t[k]), ...['dl_limit', 'up_limit', 'seeding_time'].map(k => t.originProp?.[k])];
 }
-// A fresh poll must have STARTED after the mutation ended. A possibly paused task is not retried automatically.
+// A fresh poll must have STARTED after the mutation ended. Never resume or retry a stopped target.
 function reconcile (client) {
   const held = client.bufferDeletePending;
   if (!held?.size || !client.status || !client.maindata || !Array.isArray(client.maindata.torrents)) return;
@@ -55,8 +55,9 @@ function create (client, rule, target, permit, signal) {
       return { timeoutMs: Math.max(1, Math.floor(deadline - now)), signal };
     },
     request (phase) {
+      if (lease || (phase !== 'reannounce' && phase !== 'delete')) stop('invalid-action-phase');
       const options = action.check(); action.phase = phase;
-      if ((phase === 'pause' || phase === 'delete') && !lease) {
+      if (phase === 'delete') {
         action.mutation = true;
         lease = { added: target.addedTime, endedAt: Infinity };
         held.set(target.hash, lease);

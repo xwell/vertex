@@ -34,19 +34,19 @@ exports.login = async function (username, clientUrl, password, deadline) {
   }
 };
 
-// Guarded actions have one absolute budget across every wire request, including a cold version lookup.
+// Guarded reannounce and delete share the original snapshot's absolute deadline.
 async function actionRequest (message, action, phase) {
   if (!action) return await util.requestPromise(message);
   const deadline = action.request(phase);
   const res = await util.requestPromise({ ...message, timeout: deadline.timeoutMs, followRedirect: false, followAllRedirects: false }, false, deadline);
   const body = String(res?.body ?? '').trim();
-  if (![200, 204].includes(res?.statusCode) || (phase === 'version' ? !/^\d+\.\d+(?:\.\d+)*$/.test(body) : !['', 'Ok.'].includes(body))) {
+  if (![200, 204].includes(res?.statusCode) || !['', 'Ok.'].includes(body)) {
     const err = new Error('unconfirmed qB response'); err.code = 'EQBRESPONSE'; throw err;
   }
   return res;
 }
 
-exports.getApiVersion = async function (clientUrl, cookie, action) {
+exports.getApiVersion = async function (clientUrl, cookie) {
   const message = {
     url: clientUrl + '/api/v2/app/webapiVersion',
     method: 'GET',
@@ -54,24 +54,23 @@ exports.getApiVersion = async function (clientUrl, cookie, action) {
       cookie
     }
   };
-  const res = await actionRequest(message, action, 'version');
+  const res = await util.requestPromise(message);
   logger.debug(clientUrl, 'WebAPI version:', res.body);
   return res.body;
 };
 
 const apiVersionCache = {};
 
-exports.getCachedApiVersion = async function (clientUrl, cookie, action) {
+exports.getCachedApiVersion = async function (clientUrl, cookie) {
   const cacheKey = `${clientUrl}:${cookie}`;
   if (apiVersionCache[cacheKey]) {
     return apiVersionCache[cacheKey];
   }
   try {
-    const version = await exports.getApiVersion(clientUrl, cookie, action);
+    const version = await exports.getApiVersion(clientUrl, cookie);
     apiVersionCache[cacheKey] = version;
     return version;
   } catch (error) {
-    if (action) throw error;
     logger.error('获取API版本失败:', error.message);
     return null;
   }
@@ -172,7 +171,8 @@ exports.addTorrentTag = async function (clientUrl, cookie, hash, tag) {
 };
 
 exports.deleteTorrent = async function (clientUrl, cookie, hash, isDeleteFiles, action) {
-  await exports.pauseTorrent(clientUrl, cookie, hash, action);
+  // qB can remove an active torrent. A separate stop can succeed while the guarded delete times out.
+  if (!action) await exports.pauseTorrent(clientUrl, cookie, hash);
   const message = {
     url: clientUrl + '/api/v2/torrents/delete',
     method: 'POST',
@@ -223,9 +223,9 @@ exports.resumeTorrent = async (clientUrl, cookie, hash) => {
   return res;
 };
 
-exports.pauseTorrent = async (clientUrl, cookie, hash, action) => {
+exports.pauseTorrent = async (clientUrl, cookie, hash) => {
   let endpoint = '/api/v2/torrents/pause';
-  const apiVersion = await exports.getCachedApiVersion(clientUrl, cookie, action);
+  const apiVersion = await exports.getCachedApiVersion(clientUrl, cookie);
   if (apiVersion && exports.isVersionGreaterThan(apiVersion, '2.9.3')) {
     endpoint = '/api/v2/torrents/stop';
   }
@@ -239,7 +239,7 @@ exports.pauseTorrent = async (clientUrl, cookie, hash, action) => {
       hashes: hash
     }
   };
-  return await actionRequest(message, action, 'pause');
+  return await util.requestPromise(message);
 };
 
 exports.getTrackerList = async (clientUrl, cookie, hash, deadline = null) => {
